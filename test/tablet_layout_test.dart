@@ -517,7 +517,7 @@ void main() {
     ];
 
     for (final size in sizes) {
-      testWidgets('${size.width.toInt()}×${size.height.toInt()} 下点遍四格', (
+      testWidgets('${size.width.toInt()}×${size.height.toInt()} 下点遍两格', (
         tester,
       ) async {
         final key = await _pumpProbe(tester, size);
@@ -527,7 +527,7 @@ void main() {
           railMode ? findsOneWidget : findsNothing,
         );
 
-        for (var index = 0; index < 4; index++) {
+        for (var index = 0; index < 2; index++) {
           if (railMode) {
             // 侧栏第 index 行的中心：状态栏（测试画布为 0）+ 4 + 44 + 8 之后
             // 每行 44 一格，行内半个 40。
@@ -537,11 +537,11 @@ void main() {
             );
           } else {
             final bar = tester.getRect(find.byType(NavigationDock));
-            final barWidth = dockBarWidthFor(bar.width, 4);
+            final barWidth = dockBarWidthFor(bar.width, 2);
             final left = bar.left + (bar.width - barWidth) / 2;
             await tester.tapAt(
               Offset(
-                left + 4 + (barWidth - 8) * (index + 0.5) / 4,
+                left + 4 + (barWidth - 8) * (index + 0.5) / 2,
                 bar.center.dy,
               ),
             );
