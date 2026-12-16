@@ -79,8 +79,6 @@ class _ProbeShellState extends State<_ProbeShell> {
     final pages = <Widget>[
       const _ProbeMaster(),
       _ProbeTab(label: '发现页'),
-      _ProbeTab(label: '消息页'),
-      _ProbeTab(label: '我的页'),
     ];
     return PopScope(
       // 和 shell.dart 一样的接力：双栏先让右栏退，退空了才交回宿主（真机是退出确认）。
@@ -102,8 +100,6 @@ class _ProbeShellState extends State<_ProbeShell> {
         destinations: const [
           NavigationDockDestination(glyph: HoboGlyphs.home, label: '微博'),
           NavigationDockDestination(glyph: HoboGlyphs.explore, label: '发现'),
-          NavigationDockDestination(glyph: HoboGlyphs.messages, label: '消息'),
-          NavigationDockDestination(glyph: HoboGlyphs.person, label: '我'),
         ],
         selectedIndex: index,
         onSelected: (value) => setState(() => index = value),

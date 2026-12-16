@@ -12,8 +12,6 @@ import '../data/repo.dart';
 import '../data/store.dart';
 import '../data/super_topic_id.dart';
 import 'nav.dart';
-import 'pages/chat_page.dart' as chat;
-import 'pages/compose_page.dart';
 import 'pages/detail_page.dart';
 import 'pages/dock_glass_settings_page.dart';
 import 'pages/edit_history_page.dart';
@@ -23,9 +21,7 @@ import 'pages/image_viewer_page.dart';
 import 'pages/library_pages.dart';
 import 'pages/likes_page.dart';
 import 'pages/login_page.dart';
-import 'pages/messages_page.dart';
 import 'pages/nearby_page.dart';
-import 'pages/notice_center_page.dart';
 import 'pages/profile_page.dart';
 import 'pages/relations_page.dart';
 import 'pages/replies_page.dart';
@@ -71,6 +67,12 @@ void openUser(BuildContext context, User user) {
 void openUserById(BuildContext context, String uid) {
   if (uid.isEmpty) return;
   openDetail(context, ProfilePage(uid: uid), selection: uid);
+}
+
+/// 打开当前登录账号的个人主页（从侧边栏「我」进入，始终带返回键）。
+void openMyProfile(BuildContext context) {
+  final uid = context.read<Repo>().session?.uid ?? '';
+  pushPage(context, ProfilePage(uid: uid, showBack: true));
 }
 
 void openImages(
@@ -194,34 +196,8 @@ void openLogin(BuildContext context, {bool addAccount = false}) {
   pushPage(context, LoginPage(addAccount: addAccount));
 }
 
-Future<bool?> openCompose(
-  BuildContext context, {
-  String initialText = '',
-  List<String> initialImages = const [],
-  int? draftTime,
-}) {
-  final repo = context.read<Repo>();
-  if (!repo.hasSession()) {
-    showHoboToast(context, '纯本地模式不能发微博，登录后可用', level: BannerLevel.warning);
-    openLogin(context);
-    return Future<bool?>.value();
-  }
-  return pushPage<bool>(
-    context,
-    ComposePage(
-      initialText: initialText,
-      initialImages: initialImages,
-      draftTime: draftTime,
-    ),
-  );
-}
-
 void openSettings(BuildContext context) {
   pushPage(context, SettingsPage());
-}
-
-void openNoticeCenter(BuildContext context) {
-  pushPage(context, const NoticeCenterPage());
 }
 
 void openFontSettings(BuildContext context) {
@@ -257,10 +233,6 @@ void openHistory(BuildContext context) {
   pushPage(context, HistoryPage());
 }
 
-void openDrafts(BuildContext context) {
-  pushPage(context, DraftsPage());
-}
-
 void openAbout(BuildContext context) {
   pushPage(context, AboutPage());
 }
@@ -271,23 +243,6 @@ void openNearby(BuildContext context) {
 
 void openNearbyCities(BuildContext context) {
   pushPage(context, NearbyCitiesPage());
-}
-
-void openChat(
-  BuildContext context, {
-  required String uid,
-  required String gid,
-  required String name,
-  String avatar = '',
-}) {
-  pushPage(
-    context,
-    chat.ChatPage(uid: uid, gid: gid, name: name, avatar: avatar),
-  );
-}
-
-void openMessages(BuildContext context) {
-  pushPage(context, MessagesPage());
 }
 
 void openRelations(

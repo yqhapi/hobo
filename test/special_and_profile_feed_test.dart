@@ -193,8 +193,6 @@ void main() {
                 destinations: const [
                   NavigationDockDestination(glyph: HoboGlyphs.home, label: '微博'),
                   NavigationDockDestination(glyph: HoboGlyphs.explore, label: '发现'),
-                  NavigationDockDestination(glyph: HoboGlyphs.messages, label: '消息'),
-                  NavigationDockDestination(glyph: HoboGlyphs.person, label: '我'),
                 ],
                 selectedIndex: 0,
                 onSelected: selected.add,

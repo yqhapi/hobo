@@ -32,14 +32,37 @@ android {
         manifestPlaceholders["enableImpeller"] = "true"
     }
 
+    val releaseKeystorePath = System.getenv("HOBO_KEYSTORE_PATH") ?: ""
+    val releaseKeystoreFile =
+        if (releaseKeystorePath.isNotEmpty()) file(releaseKeystorePath) else null
+    val hasReleaseSigning =
+        releaseKeystoreFile?.exists() == true &&
+            !System.getenv("KEYSTORE_PASSWORD").isNullOrEmpty() &&
+            !System.getenv("KEY_ALIAS").isNullOrEmpty() &&
+            !System.getenv("KEY_PASSWORD").isNullOrEmpty()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["enableImpeller"] = "false"
         }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 配置了固定发布签名（CI Secrets）时使用固定证书，否则回退模板 debug 签名。
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

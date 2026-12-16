@@ -6,7 +6,6 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'data/follow_tags.dart';
-import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 import 'data/store.dart';
@@ -128,14 +127,6 @@ class _HoboAppState extends State<HoboApp> {
         ChangeNotifierProvider<Settings>.value(value: widget.settings),
         ChangeNotifierProvider<FollowTags>.value(value: widget.followTags),
         ChangeNotifierProvider<Repo>.value(value: widget.repo),
-        // 通知中心：评论 / 赞的未读、定时拉取与横幅都归它管；懒创建，第一次读它时才起。
-        ChangeNotifierProvider<NoticeCenter>(
-          create: (context) => NoticeCenter(
-            repo: widget.repo,
-            settings: widget.settings,
-            store: widget.store,
-          ),
-        ),
         ChangeNotifierProvider<ChromeController>(
           create: (_) => ChromeController(),
         ),

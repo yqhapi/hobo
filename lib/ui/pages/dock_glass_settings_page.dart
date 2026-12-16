@@ -3,12 +3,10 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../widgets/capsule.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
-import '../widgets/remote_image.dart';
 
 /// 底栏液态玻璃调节页：上方为可滚动高对比微博预览流 + 真实可拖拽底栏，下方为风格切换与双滑块控制区。
 ///
@@ -138,21 +136,10 @@ class _DockGlassSettingsPageState extends State<DockGlassSettingsPage> {
     context.read<Settings>().resetDockGlass();
   }
 
-  String _resolveAvatar(BuildContext context, Settings settings) {
-    if (!settings.profileTabAvatar) return '';
-    try {
-      final repo = context.watch<Repo>();
-      return repo.hasSession() ? repo.ownAvatar() : '';
-    } on ProviderNotFoundException {
-      return '';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<Settings>();
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final dockAvatar = _resolveAvatar(context, settings);
     final isCrystal = settings.blurEffects && _style == DockGlassPreset.crystal;
 
     return HoboPage(
@@ -207,25 +194,14 @@ class _DockGlassSettingsPageState extends State<DockGlassSettingsPage> {
                       removeBottom: true,
                       child: NavigationDock(
                         key: const ValueKey('dock-glass-preview-dock'),
-                        destinations: [
-                          const NavigationDockDestination(
+                        destinations: const [
+                          NavigationDockDestination(
                             glyph: HoboGlyphs.home,
                             label: '微博',
                           ),
-                          const NavigationDockDestination(
+                          NavigationDockDestination(
                             glyph: HoboGlyphs.explore,
                             label: '发现',
-                          ),
-                          const NavigationDockDestination(
-                            glyph: HoboGlyphs.messages,
-                            label: '消息',
-                          ),
-                          NavigationDockDestination(
-                            glyph: HoboGlyphs.person,
-                            label: '我',
-                            icon: dockAvatar.isEmpty
-                                ? null
-                                : Avatar(url: dockAvatar, size: 28),
                           ),
                         ],
                         selectedIndex: _previewTab,

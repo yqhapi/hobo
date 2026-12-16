@@ -14,12 +14,6 @@ abstract final class HoboGlyphs {
     GlyphCircle(12, 12, 1.1, role: GlyphRole.detail, solid: true),
   ]);
 
-  static const messages = Glyph([
-    GlyphPath(
-      'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z',
-    ),
-  ]);
-
   static const person = Glyph([
     GlyphPath(
       'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
@@ -28,6 +22,11 @@ abstract final class HoboGlyphs {
 
   static const add = Glyph([
     GlyphPath('M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'),
+  ]);
+
+  /// 三条杠菜单：首页左上角唤出侧边栏。
+  static const menu = Glyph([
+    GlyphPath('M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z'),
   ]);
 
   static const like = Glyph([

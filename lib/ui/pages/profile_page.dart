@@ -590,14 +590,14 @@ class _ProfilePageState extends State<ProfilePage>
     }
     final topInset = MediaQuery.paddingOf(context).top;
     final actions = <ProfileHeaderAction>[
-      if (!widget.showBack)
+      if (_isSelf)
         (
           glyph: HoboGlyphs.like,
           tooltip: '我的赞',
           onPressed: _openLikes,
         ),
       (glyph: HoboGlyphs.more, tooltip: '更多', onPressed: () => _showMore(user)),
-      if (!widget.showBack)
+      if (_isSelf)
         (
           glyph: HoboGlyphs.wrench,
           tooltip: '设置',

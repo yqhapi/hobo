@@ -40,10 +40,6 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('hobo_store_cache_');
     try {
       final store = await Store.open(dir);
-      expect(store.chatSeen('u1'), '');
-      store.markChatSeen('u1', 'msg_100');
-      expect(store.chatSeen('u1'), 'msg_100');
-
       store.saveSession('SUB=abc123', uid: '42');
       expect(store.session()?.uid, '42');
       store.clearSession();

@@ -175,27 +175,6 @@ enum AppIconShape {
   }
 }
 
-/// 消息通知的自动检查频率。[off] 表示只在打开通知中心时拉一次。
-enum NotifyInterval {
-  off(0, '关闭'),
-  five(5, '每 5 分钟'),
-  fifteen(15, '每 15 分钟'),
-  thirty(30, '每 30 分钟'),
-  hourly(60, '每小时');
-
-  const NotifyInterval(this.minutes, this.label);
-
-  final int minutes;
-  final String label;
-
-  static NotifyInterval fromMinutes(int? minutes) {
-    for (final value in values) {
-      if (value.minutes == minutes) return value;
-    }
-    return fifteen;
-  }
-}
-
 /// `0` 表示跟随 prism 默认蓝；[accentHueCycle] 表示色相缓慢循环。
 const accentHueCycle = 1;
 
@@ -339,14 +318,6 @@ class Settings extends ChangeNotifier {
 
   /// 按返回键退出 App 前先弹一次确认，防止误触把正在看的东西关掉。
   bool _confirmExit = true;
-  bool _quickSwitchAccount = true;
-  bool _profileTabAvatar = true;
-
-  /// 消息通知：评论 / 赞两类分别开关，另加横幅与自动检查频率。
-  bool _notifyComments = true;
-  bool _notifyLikes = true;
-  bool _notifyBanner = true;
-  NotifyInterval _notifyInterval = NotifyInterval.fifteen;
   bool _reverseBrowse = false;
   ImageBrowseQuality _imageBrowseQuality = ImageBrowseQuality.standard;
   VideoSpeed _videoSpeed = VideoSpeed.normal;
@@ -415,14 +386,6 @@ class Settings extends ChangeNotifier {
     _tabletLayout = TabletLayout.fromIndex(_prefs.getInt('tablet_layout'));
     _favoriteSync = _prefs.getBool('favorite_sync') ?? true;
     _confirmExit = _prefs.getBool('confirm_exit') ?? true;
-    _quickSwitchAccount = _prefs.getBool('quick_switch_account') ?? true;
-    _profileTabAvatar = _prefs.getBool('profile_tab_avatar') ?? true;
-    _notifyComments = _prefs.getBool('notify_comments') ?? true;
-    _notifyLikes = _prefs.getBool('notify_likes') ?? true;
-    _notifyBanner = _prefs.getBool('notify_banner') ?? true;
-    _notifyInterval = NotifyInterval.fromMinutes(
-      _prefs.getInt('notify_interval'),
-    );
     _reverseBrowse = _prefs.getBool('reverse_browse') ?? false;
     _imageBrowseQuality = ImageBrowseQuality.fromKey(
       _prefs.getString('image_browse_quality'),
@@ -483,12 +446,6 @@ class Settings extends ChangeNotifier {
   TabletLayout get tabletLayout => _tabletLayout;
   bool get favoriteSync => _favoriteSync;
   bool get confirmExit => _confirmExit;
-  bool get quickSwitchAccount => _quickSwitchAccount;
-  bool get profileTabAvatar => _profileTabAvatar;
-  bool get notifyComments => _notifyComments;
-  bool get notifyLikes => _notifyLikes;
-  bool get notifyBanner => _notifyBanner;
-  NotifyInterval get notifyInterval => _notifyInterval;
   bool get reverseBrowse => _reverseBrowse;
   ImageBrowseQuality get imageBrowseQuality => _imageBrowseQuality;
   VideoSpeed get videoSpeed => _videoSpeed;
@@ -706,46 +663,6 @@ class Settings extends ChangeNotifier {
     if (_tabletLayout == value) return;
     _tabletLayout = value;
     _prefs.setInt('tablet_layout', value.index);
-    notifyListeners();
-  }
-
-  void applyQuickSwitchAccount(bool value) {
-    _quickSwitchAccount = value;
-    _prefs.setBool('quick_switch_account', value);
-    notifyListeners();
-  }
-
-  void applyNotifyComments(bool value) {
-    if (_notifyComments == value) return;
-    _notifyComments = value;
-    _prefs.setBool('notify_comments', value);
-    notifyListeners();
-  }
-
-  void applyNotifyLikes(bool value) {
-    if (_notifyLikes == value) return;
-    _notifyLikes = value;
-    _prefs.setBool('notify_likes', value);
-    notifyListeners();
-  }
-
-  void applyNotifyBanner(bool value) {
-    if (_notifyBanner == value) return;
-    _notifyBanner = value;
-    _prefs.setBool('notify_banner', value);
-    notifyListeners();
-  }
-
-  void applyNotifyInterval(NotifyInterval value) {
-    if (_notifyInterval == value) return;
-    _notifyInterval = value;
-    _prefs.setInt('notify_interval', value.minutes);
-    notifyListeners();
-  }
-
-  void applyProfileTabAvatar(bool value) {
-    _profileTabAvatar = value;
-    _prefs.setBool('profile_tab_avatar', value);
     notifyListeners();
   }
 

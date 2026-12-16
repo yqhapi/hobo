@@ -15,6 +15,7 @@ import '../widgets/capsule.dart';
 import '../widgets/common.dart';
 import '../widgets/feed_list.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/home_drawer.dart';
 import '../widgets/pager.dart';
 import '../widgets/press_scale.dart';
 import '../widgets/scroll_anchor.dart';
@@ -29,8 +30,7 @@ class FeedPage extends StatefulWidget {
 
 class _FeedPageState extends State<FeedPage>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  static const double _toolbarHeight = 56;
-  static const double _tabsHeight = 46;
+  static const double _headerBarHeight = 56;
 
   final Map<String, FeedController> _controllers = {};
   final Map<String, ScrollController> _scrolls = {};
@@ -211,14 +211,6 @@ class _FeedPageState extends State<FeedPage>
       _snapshotSignatures.remove(key);
       _saveTab(key);
     }
-  }
-
-  /// 顶栏发布：发完刷新当前栏目并回到最新一条。
-  Future<void> _compose() async {
-    final published = await openCompose(context);
-    if (published != true || !mounted) return;
-    context.read<ChromeController>().setHidden(false);
-    await _refreshToLatest();
   }
 
   /// 横滑经过哪一栏就先把它挂上，松手落格时内容已经在了。
@@ -622,104 +614,28 @@ class _FeedPageState extends State<FeedPage>
     }
 
     final topPadding = MediaQuery.paddingOf(context).top;
-    // 顶栏与栏目胶囊合成一整块：隐藏时一起滑走，不留遮罩盖在信息流上。
-    final headerHeight = topPadding + _toolbarHeight + _tabsHeight;
+    // 左上角三条杠菜单 + 右侧栏目胶囊排在同一行，隐藏时整条一起滑走。
+    final headerHeight = topPadding + _headerBarHeight;
     final headerBar = HoboBlurBar(
       child: Padding(
         padding: EdgeInsets.only(top: topPadding),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: _toolbarHeight,
-              child: Row(
-                children: [
-                  const SizedBox(width: 16),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton.filled(
-                      onPressed: _compose,
-                      tooltip: '发微博',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.add,
-                        size: 22,
-                        fill: 1,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openSuperTopicHub(context),
-                      tooltip: '超话',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.superTopic,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openHistory(context),
-                      tooltip: '浏览历史',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.clock,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openLikes(context),
-                      tooltip: '我的赞',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.like,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openFavorites(context),
-                      tooltip: '收藏',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.star,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openSearch(context),
-                      tooltip: '搜索',
-                      icon: const GlyphIcon(Glyphs.search, size: 22),
-                    ),
-                  ),
-                  PressScale(
-                    scale: 0.88,
-                    child: IconButton(
-                      onPressed: () => openSettings(context),
-                      tooltip: '设置',
-                      icon: const GlyphIcon(
-                        HoboGlyphs.wrench,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
+        child: SizedBox(
+          height: _headerBarHeight,
+          child: Row(
+            children: [
+              const SizedBox(width: 10),
+              PressScale(
+                scale: 0.88,
+                child: IconButton(
+                  onPressed: () => unawaited(showHoboHomeDrawer(context)),
+                  tooltip: '菜单',
+                  icon: const GlyphIcon(HoboGlyphs.menu, size: 22),
+                ),
               ),
-            ),
-            SizedBox(
-              height: _tabsHeight,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                child: Center(
+              const SizedBox(width: 6),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
                   child: HoboCapsule<String>(
                     segments: [
                       for (final tab in tabs) (tab.key, tab.label),
@@ -741,8 +657,9 @@ class _FeedPageState extends State<FeedPage>
                   ),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(width: 12),
+            ],
+          ),
         ),
       ),
     );
