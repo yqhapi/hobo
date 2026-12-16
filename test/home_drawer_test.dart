@@ -15,29 +15,6 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<({Directory dir, Store store, Settings settings, Repo repo, FollowTags tags})>
-_makeDeps({bool loggedIn = false}) async {
-  SharedPreferences.setMockInitialValues({});
-  final prefs = await SharedPreferences.getInstance();
-  final dir = await Directory.systemTemp.createTemp('hobo_drawer_test_');
-  final store = await Store.open(dir);
-  final settings = Settings(prefs);
-  final tags = FollowTags(store);
-  if (loggedIn) {
-    store.saveSession('SUB=test_cookie', uid: '10086');
-    store.saveAccount(
-      const Account(
-        uid: '10086',
-        name: '测试用户',
-        avatar: '',
-        cookie: 'SUB=test_cookie',
-      ),
-    );
-  }
-  final repo = Repo(store: store, settings: settings, followTags: tags);
-  return (dir: dir, store: store, settings: settings, repo: repo, tags: tags);
-}
-
 Widget _host({
   required Store store,
   required Settings settings,
@@ -60,6 +37,11 @@ Widget _host({
       localizationsDelegates: HoboUiLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],
       locale: const Locale('zh', 'CN'),
+      builder: (context, inner) => ViewScope(
+        size: MediaQuery.sizeOf(context),
+        isMobile: true,
+        child: inner ?? const SizedBox.shrink(),
+      ),
       home: Builder(
         builder: (context) => Center(
           child: FilledButton(
@@ -73,20 +55,30 @@ Widget _host({
 }
 
 void main() {
-  testWidgets('未登录时侧边栏展示登录引导与常用入口，不含已移除功能', (tester) async {
-    final deps = await _makeDeps(loggedIn: false);
-    addTearDown(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      if (deps.dir.existsSync()) deps.dir.deleteSync(recursive: true);
-    });
+  late Directory dir;
+  late Store store;
+  late Settings settings;
+  late FollowTags tags;
+  late Repo repo;
 
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    dir = Directory.systemTemp.createTempSync('hobo_drawer_test_');
+    store = await Store.open(dir);
+    settings = Settings(prefs);
+    tags = FollowTags(store);
+    repo = Repo(store: store, settings: settings, followTags: tags);
+  });
+
+  tearDown(() {
+    repo.dispose();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  testWidgets('未登录时侧边栏展示登录引导与常用入口，不含已移除功能', (tester) async {
     await tester.pumpWidget(
-      _host(
-        store: deps.store,
-        settings: deps.settings,
-        repo: deps.repo,
-        tags: deps.tags,
-      ),
+      _host(store: store, settings: settings, repo: repo, tags: tags),
     );
     await tester.pumpAndSettle();
 
@@ -111,19 +103,19 @@ void main() {
   });
 
   testWidgets('登录后侧边栏顶部展示账号资料卡与账号管理入口', (tester) async {
-    final deps = await _makeDeps(loggedIn: true);
-    addTearDown(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      if (deps.dir.existsSync()) deps.dir.deleteSync(recursive: true);
-    });
+    store.saveSession('SUB=test_cookie', uid: '10086');
+    store.saveAccount(
+      const Account(
+        uid: '10086',
+        name: '测试用户',
+        avatar: '',
+        cookie: 'SUB=test_cookie',
+      ),
+    );
+    repo.session = store.session();
 
     await tester.pumpWidget(
-      _host(
-        store: deps.store,
-        settings: deps.settings,
-        repo: deps.repo,
-        tags: deps.tags,
-      ),
+      _host(store: store, settings: settings, repo: repo, tags: tags),
     );
     await tester.pumpAndSettle();
 
