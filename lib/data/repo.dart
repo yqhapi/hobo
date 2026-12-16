@@ -3110,6 +3110,7 @@ class Repo extends ChangeNotifier {
     }
 
     final page = int.tryParse(rawCursor) ?? 1;
+    var fallbackFromStatuses = false;
     try {
       final root = await _get(
         Api.url('https://m.weibo.cn/api/container/getSecond', {
@@ -3122,47 +3123,55 @@ class Repo extends ChangeNotifier {
       );
       if (root.intOf('ok', 1) == -100) {
         if (page == 1 && session?.loggedIn == true) {
-          return _likedPhotosFromStatuses(
-            targetUid,
-            cursor: null,
-            force: force,
-            known: known,
+          fallbackFromStatuses = true;
+        } else {
+          return const LikedPhotosPage(
+            photos: [],
+            rawCount: 0,
+            nextCursor: null,
+            reachedEnd: true,
+            repeated: false,
           );
         }
-        return const LikedPhotosPage(
-          photos: [],
-          rawCount: 0,
-          nextCursor: null,
-          reachedEnd: true,
-          repeated: false,
-        );
-      }
-      final parsed = parseLikedPhotosPage(root, page: page, known: known);
-      if (page == 1 && parsed.photos.isEmpty && session?.loggedIn == true) {
-        try {
-          final fallback = await _likedPhotosFromStatuses(
-            targetUid,
-            cursor: null,
-            force: force,
-            known: known,
-          );
-          if (fallback.photos.isNotEmpty) return fallback;
-        } on Object {
-          // 兜底失败仍返回主接口的真实空态。
+      } else {
+        final parsed = parseLikedPhotosPage(root, page: page, known: known);
+        if (page == 1 && parsed.photos.isEmpty && session?.loggedIn == true) {
+          try {
+            final fallback = await _likedPhotosFromStatuses(
+              targetUid,
+              cursor: null,
+              force: force,
+              known: known,
+            );
+            if (fallback.photos.isNotEmpty) return fallback;
+          } on Object {
+            // 兜底失败仍返回主接口的真实空态。
+          }
         }
+        return parsed;
       }
-      return parsed;
     } on Object {
       if (page == 1 && session?.loggedIn == true) {
-        return _likedPhotosFromStatuses(
-          targetUid,
-          cursor: null,
-          force: force,
-          known: known,
-        );
+        fallbackFromStatuses = true;
+      } else {
+        rethrow;
       }
-      rethrow;
     }
+    if (fallbackFromStatuses) {
+      return _likedPhotosFromStatuses(
+        targetUid,
+        cursor: null,
+        force: force,
+        known: known,
+      );
+    }
+    return const LikedPhotosPage(
+      photos: [],
+      rawCount: 0,
+      nextCursor: null,
+      reachedEnd: true,
+      repeated: false,
+    );
   }
 
   Future<LikedPhotosPage> _likedPhotosFromStatuses(
