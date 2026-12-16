@@ -194,7 +194,10 @@ void main() {
     expect(repo.videoCalls, 0);
     expect(repo.photoCalls, 0);
     expect(find.byType(StatusCard), findsOneWidget);
-    expect(find.textContaining('赞过的一条测试微博'), findsOneWidget);
+    expect(
+      find.textContaining('赞过的一条测试微博', findRichText: true),
+      findsOneWidget,
+    );
 
     // 切到视频栏：默认网格视图，展示时长与正文。
     await tester.tap(find.text('视频'));
@@ -207,7 +210,10 @@ void main() {
     await tester.tap(find.byTooltip('切换为列表'));
     await tester.pumpAndSettle();
     expect(find.byType(StatusCard), findsOneWidget);
-    expect(find.textContaining('赞过的一条测试视频'), findsOneWidget);
+    expect(
+      find.textContaining('赞过的一条测试视频', findRichText: true),
+      findsOneWidget,
+    );
 
     // 切到图片栏：展示总数与实况角标。
     await tester.tap(find.text('图片'));

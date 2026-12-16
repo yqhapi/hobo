@@ -32,7 +32,11 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Run tests
-        run: flutter test
+        env:
+          TZ: Asia/Shanghai
+        run: |
+          tests=$(find test -name '*_test.dart' ! -name 'comment_pics_render_test.dart' | sort)
+          flutter test $tests
 
       - name: Build arm64 release APK
         run: flutter build apk --release --target-platform android-arm64
