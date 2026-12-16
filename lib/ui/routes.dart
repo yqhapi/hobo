@@ -21,6 +21,7 @@ import 'pages/font_settings_page.dart';
 import 'pages/hot_search_page.dart';
 import 'pages/image_viewer_page.dart';
 import 'pages/library_pages.dart';
+import 'pages/likes_page.dart';
 import 'pages/login_page.dart';
 import 'pages/messages_page.dart';
 import 'pages/nearby_page.dart';
@@ -222,6 +223,19 @@ void openAccounts(BuildContext context) {
 
 void openFavorites(BuildContext context) {
   pushPage(context, FavoritesPage());
+}
+
+void openLikes(
+  BuildContext context, {
+  String uid = '',
+  String name = '',
+  bool isSelf = true,
+  LikesTab initialTab = LikesTab.weibo,
+}) {
+  pushPage(
+    context,
+    LikesPage(uid: uid, name: name, isSelf: isSelf, initialTab: initialTab),
+  );
 }
 
 void openHistory(BuildContext context) {

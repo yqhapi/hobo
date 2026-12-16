@@ -19,6 +19,7 @@ import 'follow_tags.dart';
 import 'followed_search.dart';
 import 'json.dart';
 import 'like_gate.dart';
+import 'likes_paging.dart';
 import 'links.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -126,6 +127,14 @@ VerificationRequired? parseVerificationRequired(Map<String, dynamic> root) {
 /// m.weibo.cn「我的收藏」容器：网页版 / 官方客户端里真正收藏过的微博。
 /// 收藏列表：`containerid=230267` 实测只回「这里还没有内容」，现在走 weibo.com 的 ajax。
 const _favoriteListUrl = 'https://weibo.com/ajax/favorites/all_fav';
+
+/// 「我的赞」网页端接口：
+/// - `likelist`：赞过的微博（page 型分页，每页约 18~20 条）；
+/// - `getLikeList`：赞过的视频瀑布流（cursor 游标分页，首屏 0，-1 到底）。
+const _likeListUrl = 'https://weibo.com/ajax/statuses/likelist';
+const _likeVideoListUrl = 'https://weibo.com/ajax/profile/getLikeList';
+const _likeFallbackPrefix = 'fallback:';
+const _likeMobilePrefix = 'mobile:';
 
 /// 超话签到接口：实测在网页登录态（无需 gsid）下可稳定完成签到并实时更新服务端状态。
 const _superTopicCheckInUrl = 'https://weibo.com/p/aj/general/button';
@@ -2857,6 +2866,351 @@ class Repo extends ChangeNotifier {
     }
     final page = await onlineFavorites(cursor: cursor, force: force);
     return FeedPage(page.items, page.nextCursor, hasMore: page.hasMore);
+  }
+
+  /// 解析查看点赞的目标 uid：传空时读当前登录账号，纯本地模式下看自己必须先登录。
+  Future<String> _resolveLikesUid(String? uid) async {
+    final trimmed = (uid ?? '').trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    if (session?.loggedIn != true) throw ApiException(_guestBlocked);
+    final self = await ownUid();
+    if (self.isEmpty) throw ApiException('拿不到当前账号信息，请重新登录');
+    return self;
+  }
+
+  /// 带一次 XSRF 预热重试的桌面端 GET：登录态下刚种下的 `.weibo.com` Cookie
+  /// 常常缺 `XSRF-TOKEN`，第一次被 400/403 或非 JSON 挡回时先打一次网页首页再试。
+  Future<Map<String, dynamic>> _getDesktopWithWarmup(
+    String target, {
+    required String referer,
+  }) async {
+    var warmed = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final cookieHeader = _desktopCookie();
+      final xsrf = _desktopXsrf();
+      try {
+        final root = await Api.getDesktop(
+          target,
+          cookieHeader,
+          referer: referer,
+          xsrfToken: xsrf.isEmpty ? null : xsrf,
+        );
+        if (root.intOf('ok', 0) == 1 && root.obj('data') != null) {
+          return root;
+        }
+        if (!warmed) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        throw ApiException(
+          _firstNonEmpty([root.str('message'), root.str('msg'), '加载失败']),
+        );
+      } on ApiHttpException catch (e) {
+        if (!warmed && (e.code == 400 || e.code == 403)) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      } on ApiException catch (e) {
+        if (!warmed && e.message == '响应不是 JSON') {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw ApiException('加载失败');
+  }
+
+  /// 赞过的微博：
+  /// - 登录态优先走桌面端 `weibo.com/ajax/statuses/likelist?uid=<uid>&page=<n>`；
+  /// - 桌面接口不可用或访客看他人公开点赞时，回退到 m 站 `230869<uid>_-_mix`。
+  Future<LikedStatusesPage> likedStatuses({
+    String? uid,
+    String? cursor,
+    bool force = false,
+    Set<String> known = const {},
+  }) async {
+    final targetUid = await _resolveLikesUid(uid);
+    final rawCursor = (cursor ?? '').trim();
+    if (rawCursor.startsWith(_likeMobilePrefix)) {
+      final page =
+          int.tryParse(rawCursor.substring(_likeMobilePrefix.length)) ?? 1;
+      return _likedStatusesMobile(
+        targetUid,
+        page: page,
+        force: force,
+        known: known,
+      );
+    }
+
+    final page = int.tryParse(rawCursor) ?? 1;
+    if (session?.loggedIn == true) {
+      try {
+        final root = await _getDesktopWithWarmup(
+          Api.url(_likeListUrl, {
+            'uid': targetUid,
+            'page': '$page',
+            'with_total': 'true',
+          }),
+          referer: 'https://weibo.com/u/$targetUid',
+        );
+        return parseLikedStatusesPage(root, page: page, known: known);
+      } on Object {
+        if (page > 1) rethrow;
+      }
+    }
+    return _likedStatusesMobile(
+      targetUid,
+      page: page,
+      force: force,
+      known: known,
+    );
+  }
+
+  Future<LikedStatusesPage> _likedStatusesMobile(
+    String uid, {
+    required int page,
+    required bool force,
+    Set<String> known = const {},
+  }) async {
+    final root = await _get(
+      Api.url('https://m.weibo.cn/api/container/getIndex', {
+        'containerid': '230869${uid}_-_mix',
+        if (page > 1) 'page': '$page',
+      }),
+      cookie(),
+      force: force,
+    );
+    final parsed = parseMobileLikedStatusesPage(root, page: page, known: known);
+    return LikedStatusesPage(
+      items: parsed.items,
+      rawCount: parsed.rawCount,
+      skipped: parsed.skipped,
+      nextCursor: parsed.nextCursor == null
+          ? null
+          : '$_likeMobilePrefix${parsed.nextCursor}',
+      reachedEnd: parsed.reachedEnd,
+      repeated: parsed.repeated,
+    );
+  }
+
+  /// 赞过的视频：
+  /// - 登录态优先走桌面端专用瀑布流 `weibo.com/ajax/profile/getLikeList?uid=<uid>&cursor=<c>`；
+  /// - 若桌面接口不可用或访客态，则按批从「赞过的微博」流里筛出视频微博兜底。
+  Future<LikedVideosPage> likedVideos({
+    String? uid,
+    String? cursor,
+    bool force = false,
+    Set<String> known = const {},
+  }) async {
+    final targetUid = await _resolveLikesUid(uid);
+    final rawCursor = (cursor ?? '').trim();
+    if (rawCursor.startsWith(_likeFallbackPrefix)) {
+      final inner = rawCursor.substring(_likeFallbackPrefix.length);
+      return _likedVideosFromStatuses(
+        targetUid,
+        cursor: inner.isEmpty ? null : inner,
+        force: force,
+        known: known,
+      );
+    }
+
+    if (session?.loggedIn == true) {
+      final current = rawCursor.isEmpty ? '0' : rawCursor;
+      try {
+        final root = await _getDesktopWithWarmup(
+          Api.url(_likeVideoListUrl, {'uid': targetUid, 'cursor': current}),
+          referer: 'https://weibo.com/u/$targetUid',
+        );
+        return parseLikedVideosPage(
+          root,
+          currentCursor: current,
+          known: known,
+        );
+      } on Object {
+        if (rawCursor.isNotEmpty) rethrow;
+      }
+    }
+    return _likedVideosFromStatuses(
+      targetUid,
+      cursor: null,
+      force: force,
+      known: known,
+    );
+  }
+
+  Future<LikedVideosPage> _likedVideosFromStatuses(
+    String uid, {
+    required String? cursor,
+    required bool force,
+    Set<String> known = const {},
+  }) async {
+    final collected = <Status>[];
+    final seen = Set<String>.from(known);
+    var current = cursor;
+    var skipped = 0;
+    var rawCount = 0;
+    var reachedEnd = false;
+    var repeated = false;
+
+    for (var step = 0; step < 3; step++) {
+      final page = await likedStatuses(
+        uid: uid,
+        cursor: current,
+        force: force && step == 0,
+        known: seen,
+      );
+      rawCount += page.rawCount;
+      skipped += page.skipped;
+      for (final status in page.items) {
+        seen.add(status.id);
+      }
+      final videos = filterVideoStatuses(page.items);
+      collected.addAll(videos);
+      current = page.nextCursor;
+      reachedEnd = page.reachedEnd;
+      repeated = page.repeated;
+      if (collected.isNotEmpty || current == null) break;
+    }
+
+    return LikedVideosPage(
+      items: collected,
+      rawCount: rawCount,
+      skipped: skipped,
+      nextCursor: current == null ? null : '$_likeFallbackPrefix$current',
+      reachedEnd: reachedEnd,
+      repeated: repeated,
+    );
+  }
+
+  /// 赞过的图片：
+  /// - 优先走 m 站专用相册容器 `api/container/getSecond?containerid=107803<uid>_-_photolike`
+  ///   （直接下发原图与实况图地址，带总数）；
+  /// - 若首屏不可用或被收紧为空且处于登录态，则自动退回到「赞过的微博」流里抽取配图兜底。
+  Future<LikedPhotosPage> likedPhotos({
+    String? uid,
+    String? cursor,
+    bool force = false,
+    Set<String> known = const {},
+  }) async {
+    final targetUid = await _resolveLikesUid(uid);
+    final rawCursor = (cursor ?? '').trim();
+    if (rawCursor.startsWith(_likeFallbackPrefix)) {
+      final inner = rawCursor.substring(_likeFallbackPrefix.length);
+      return _likedPhotosFromStatuses(
+        targetUid,
+        cursor: inner.isEmpty ? null : inner,
+        force: force,
+        known: known,
+      );
+    }
+
+    final page = int.tryParse(rawCursor) ?? 1;
+    try {
+      final root = await _get(
+        Api.url('https://m.weibo.cn/api/container/getSecond', {
+          'containerid': '107803${targetUid}_-_photolike',
+          'page': '$page',
+          'count': '24',
+        }),
+        cookie(),
+        force: force,
+      );
+      if (root.intOf('ok', 1) == -100) {
+        if (page == 1 && session?.loggedIn == true) {
+          return _likedPhotosFromStatuses(
+            targetUid,
+            cursor: null,
+            force: force,
+            known: known,
+          );
+        }
+        return const LikedPhotosPage(
+          photos: [],
+          rawCount: 0,
+          nextCursor: null,
+          reachedEnd: true,
+          repeated: false,
+        );
+      }
+      final parsed = parseLikedPhotosPage(root, page: page, known: known);
+      if (page == 1 && parsed.photos.isEmpty && session?.loggedIn == true) {
+        try {
+          final fallback = await _likedPhotosFromStatuses(
+            targetUid,
+            cursor: null,
+            force: force,
+            known: known,
+          );
+          if (fallback.photos.isNotEmpty) return fallback;
+        } on Object {
+          // 兜底失败仍返回主接口的真实空态。
+        }
+      }
+      return parsed;
+    } on Object {
+      if (page == 1 && session?.loggedIn == true) {
+        return _likedPhotosFromStatuses(
+          targetUid,
+          cursor: null,
+          force: force,
+          known: known,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<LikedPhotosPage> _likedPhotosFromStatuses(
+    String uid, {
+    required String? cursor,
+    required bool force,
+    Set<String> known = const {},
+  }) async {
+    final collected = <LikedPhoto>[];
+    final seenPhotos = Set<String>.from(known);
+    final seenStatuses = <String>{};
+    var current = cursor;
+    var rawCount = 0;
+    var reachedEnd = false;
+    var repeated = false;
+
+    for (var step = 0; step < 3; step++) {
+      final page = await likedStatuses(
+        uid: uid,
+        cursor: current,
+        force: force && step == 0,
+        known: seenStatuses,
+      );
+      rawCount += page.rawCount;
+      for (final status in page.items) {
+        seenStatuses.add(status.id);
+      }
+      final fresh = extractLikedPhotosFromStatuses(
+        page.items,
+        known: seenPhotos,
+      );
+      for (final photo in fresh) {
+        seenPhotos.add(photo.pid);
+      }
+      collected.addAll(fresh);
+      current = page.nextCursor;
+      reachedEnd = page.reachedEnd;
+      repeated = page.repeated;
+      if (collected.length >= 12 || current == null) break;
+    }
+
+    return LikedPhotosPage(
+      photos: collected,
+      rawCount: rawCount,
+      nextCursor: current == null ? null : '$_likeFallbackPrefix$current',
+      reachedEnd: reachedEnd,
+      repeated: repeated,
+    );
   }
 
   Future<bool> follow(

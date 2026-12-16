@@ -1169,7 +1169,7 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
     reposts: o.intOf('reposts_count'),
     comments: o.intOf('comments_count'),
     attitudes: o.intOf('attitudes_count'),
-    liked: o.boolean('liked'),
+    liked: o.boolean('liked') || o.intOf('attitudes_status') == 1,
     favorited: o.boolean('favorited'),
     region: o.str('region_name'),
     editCount: editCount,
@@ -2124,7 +2124,7 @@ class Comment {
       likes: o.has('like_count')
           ? o.intOf('like_count')
           : o.intOf('like_counts'),
-      liked: o.boolean('liked'),
+      liked: o.boolean('liked') || o.intOf('attitudes_status') == 1,
       reply: reply,
       replies: replies,
       replyCount: math.max(rawTotal, replies.length),

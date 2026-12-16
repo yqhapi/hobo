@@ -410,6 +410,12 @@ class _SettingsPageState extends State<SettingsPage> {
             title: '数据',
             children: [
               HoboRow(
+                title: '我的赞',
+                leading: const GlyphIcon(HoboGlyphs.like, size: 20),
+                showChevron: true,
+                onPressed: () => openLikes(context),
+              ),
+              HoboRow(
                 title: '收藏',
                 leading: const GlyphIcon(HoboGlyphs.star, size: 20),
                 showChevron: true,

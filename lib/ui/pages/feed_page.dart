@@ -673,6 +673,17 @@ class _FeedPageState extends State<FeedPage>
                   PressScale(
                     scale: 0.88,
                     child: IconButton(
+                      onPressed: () => openLikes(context),
+                      tooltip: '我的赞',
+                      icon: const GlyphIcon(
+                        HoboGlyphs.like,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                  PressScale(
+                    scale: 0.88,
+                    child: IconButton(
                       onPressed: () => openFavorites(context),
                       tooltip: '收藏',
                       icon: const GlyphIcon(

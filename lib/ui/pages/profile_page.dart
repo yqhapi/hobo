@@ -551,6 +551,13 @@ class _ProfilePageState extends State<ProfilePage>
   void _openRelations(RelationKind kind) =>
       openRelations(context, uid: _uid, name: _user?.name ?? '', kind: kind);
 
+  void _openLikes() => openLikes(
+    context,
+    uid: _uid,
+    name: _user?.name ?? '',
+    isSelf: _isSelf,
+  );
+
   void _copyLink() => copyText(context, 'https://m.weibo.cn/u/$_uid');
 
   void _openLinkInBrowser() => openWeb(
@@ -583,6 +590,12 @@ class _ProfilePageState extends State<ProfilePage>
     }
     final topInset = MediaQuery.paddingOf(context).top;
     final actions = <ProfileHeaderAction>[
+      if (!widget.showBack)
+        (
+          glyph: HoboGlyphs.like,
+          tooltip: '我的赞',
+          onPressed: _openLikes,
+        ),
       (glyph: HoboGlyphs.more, tooltip: '更多', onPressed: () => _showMore(user)),
       if (!widget.showBack)
         (
@@ -691,6 +704,7 @@ class _ProfilePageState extends State<ProfilePage>
             user: user,
             isSelf: _isSelf,
             onOpenRelations: _openRelations,
+            onOpenLikes: _openLikes,
             onCopyLink: _copyLink,
             onOpenWeb: _openLinkInBrowser,
             onRefresh: _refresh,
@@ -955,7 +969,11 @@ class _ProfilePageState extends State<ProfilePage>
         ));
       }
     }
-    actions.addAll([('复制主页链接', _copyLink), ('刷新主页', _refresh)]);
+    actions.addAll([
+      (self ? '我的赞' : '查看赞过', _openLikes),
+      ('复制主页链接', _copyLink),
+      ('刷新主页', _refresh),
+    ]);
     await showHoboActionSheet(context, title: user.name, actions: actions);
   }
 }
