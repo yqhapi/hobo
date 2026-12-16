@@ -255,5 +255,62 @@ void main() {
       final videos = filterVideoStatuses([s1, s2]);
       expect(videos.map((s) => s.id), ['502']);
     });
+
+    test('解析 231826_-_melike 相册并提取每张图内嵌的原微博与 since_id 游标', () {
+      final root = {
+        'ok': 1,
+        'data': {
+          'cardlistInfo': {'since_id': '5334292857097108'},
+          'cards': [
+            {
+              'card_type': 11,
+              'card_group': [
+                {
+                  'card_type': 47,
+                  'pics': [
+                    {
+                      'pic_id': 'melike_pic_1',
+                      'pic_small': 'https://wx4.sinaimg.cn/or480/melike_pic_1.jpg',
+                      'pic_middle': 'https://wx4.sinaimg.cn/or960/melike_pic_1.jpg',
+                      'pic_big': 'https://wx4.sinaimg.cn/woriginal/melike_pic_1.jpg',
+                      'mblog': {
+                        'id': '5368742966199648',
+                        'idstr': '5368742966199648',
+                        'mid': '5368742966199648',
+                        'text': '侧拍花絮送达@关晓彤 美成这样啥意思',
+                        'user': {'id': '99', 'screen_name': '关晓彤工作室'},
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      };
+      final page = parseMelikePhotosPage(root);
+      expect(page.photos, hasLength(1));
+      final first = page.photos.first;
+      expect(first.pid, 'melike_pic_1');
+      expect(first.mid, '5368742966199648');
+      expect(first.status, isNotNull);
+      expect(first.status!.user?.name, '关晓彤工作室');
+      expect(first.status!.plainText, contains('侧拍花絮送达'));
+      expect(page.nextCursor, '5334292857097108');
+      expect(page.reachedEnd, isFalse);
+
+      final end = parseMelikePhotosPage(
+        {
+          'ok': 1,
+          'data': {
+            'cardlistInfo': {'since_id': '0'},
+            'cards': const <dynamic>[],
+          },
+        },
+        currentCursor: '5334292857097108',
+      );
+      expect(end.reachedEnd, isTrue);
+      expect(end.nextCursor, isNull);
+    });
   });
 }

@@ -135,6 +135,7 @@ const _likeListUrl = 'https://weibo.com/ajax/statuses/likelist';
 const _likeVideoListUrl = 'https://weibo.com/ajax/profile/getLikeList';
 const _likeFallbackPrefix = 'fallback:';
 const _likeMobilePrefix = 'mobile:';
+const _likeSecondPrefix = 'second:';
 
 /// 超话签到接口：实测在网页登录态（无需 gsid）下可稳定完成签到并实时更新服务端状态。
 const _superTopicCheckInUrl = 'https://weibo.com/p/aj/general/button';
@@ -3088,9 +3089,10 @@ class Repo extends ChangeNotifier {
   }
 
   /// 赞过的图片：
-  /// - 优先走 m 站专用相册容器 `api/container/getSecond?containerid=107803<uid>_-_photolike`
-  ///   （直接下发原图与实况图地址，带总数）；
-  /// - 若首屏不可用或被收紧为空且处于登录态，则自动退回到「赞过的微博」流里抽取配图兜底。
+  /// 1. 优先走 m 站 `231826<uid>_-_mobile_profile_album_-_photo_-_melike`（每张图都内嵌完整
+  ///    `mblog`，看图页可直接展示原微博正文并点击跳转原博，支持实况图与 `since_id` 翻页）；
+  /// 2. 首屏若不可用或被登录门控，登录态下退回到「赞过的微博流」抽图（同样带完整原博）；
+  /// 3. 仍无内容时再退回 `107803<uid>_-_photolike`（`getSecond` 纯图片流）。
   Future<LikedPhotosPage> likedPhotos({
     String? uid,
     String? cursor,
@@ -3108,22 +3110,32 @@ class Repo extends ChangeNotifier {
         known: known,
       );
     }
+    if (rawCursor.startsWith(_likeSecondPrefix)) {
+      final page =
+          int.tryParse(rawCursor.substring(_likeSecondPrefix.length)) ?? 1;
+      return _likedPhotosSecond(
+        targetUid,
+        page: page,
+        force: force,
+        known: known,
+      );
+    }
 
-    final page = int.tryParse(rawCursor) ?? 1;
-    var fallbackFromStatuses = false;
+    final firstPage = rawCursor.isEmpty;
+    var needFallback = false;
     try {
       final root = await _get(
-        Api.url('https://m.weibo.cn/api/container/getSecond', {
-          'containerid': '107803${targetUid}_-_photolike',
-          'page': '$page',
-          'count': '24',
+        Api.url('https://m.weibo.cn/api/container/getIndex', {
+          'containerid':
+              '231826${targetUid}_-_mobile_profile_album_-_photo_-_melike',
+          if (!firstPage) 'since_id': rawCursor,
         }),
         cookie(),
         force: force,
       );
       if (root.intOf('ok', 1) == -100) {
-        if (page == 1 && session?.loggedIn == true) {
-          fallbackFromStatuses = true;
+        if (firstPage) {
+          needFallback = true;
         } else {
           return const LikedPhotosPage(
             photos: [],
@@ -3134,43 +3146,80 @@ class Repo extends ChangeNotifier {
           );
         }
       } else {
-        final parsed = parseLikedPhotosPage(root, page: page, known: known);
-        if (page == 1 && parsed.photos.isEmpty && session?.loggedIn == true) {
-          try {
-            final fallback = await _likedPhotosFromStatuses(
-              targetUid,
-              cursor: null,
-              force: force,
-              known: known,
-            );
-            if (fallback.photos.isNotEmpty) return fallback;
-          } on Object {
-            // 兜底失败仍返回主接口的真实空态。
-          }
+        final parsed = parseMelikePhotosPage(
+          root,
+          currentCursor: rawCursor,
+          known: known,
+        );
+        if (firstPage && parsed.photos.isEmpty) {
+          needFallback = true;
+        } else {
+          return parsed;
         }
-        return parsed;
       }
     } on Object {
-      if (page == 1 && session?.loggedIn == true) {
-        fallbackFromStatuses = true;
+      if (firstPage) {
+        needFallback = true;
       } else {
         rethrow;
       }
     }
-    if (fallbackFromStatuses) {
-      return _likedPhotosFromStatuses(
-        targetUid,
-        cursor: null,
-        force: force,
-        known: known,
+
+    if (needFallback && session?.loggedIn == true) {
+      try {
+        final fromStatuses = await _likedPhotosFromStatuses(
+          targetUid,
+          cursor: null,
+          force: force,
+          known: known,
+        );
+        if (fromStatuses.photos.isNotEmpty) return fromStatuses;
+      } on Object {
+        // 微博流抽图失败则继续尝试纯图片相册。
+      }
+    }
+    return _likedPhotosSecond(
+      targetUid,
+      page: 1,
+      force: force,
+      known: known,
+    );
+  }
+
+  Future<LikedPhotosPage> _likedPhotosSecond(
+    String uid, {
+    required int page,
+    required bool force,
+    Set<String> known = const {},
+  }) async {
+    final root = await _get(
+      Api.url('https://m.weibo.cn/api/container/getSecond', {
+        'containerid': '107803${uid}_-_photolike',
+        'page': '$page',
+        'count': '24',
+      }),
+      cookie(),
+      force: force,
+    );
+    if (root.intOf('ok', 1) == -100) {
+      return const LikedPhotosPage(
+        photos: [],
+        rawCount: 0,
+        nextCursor: null,
+        reachedEnd: true,
+        repeated: false,
       );
     }
-    return const LikedPhotosPage(
-      photos: [],
-      rawCount: 0,
-      nextCursor: null,
-      reachedEnd: true,
-      repeated: false,
+    final parsed = parseLikedPhotosPage(root, page: page, known: known);
+    return LikedPhotosPage(
+      photos: parsed.photos,
+      rawCount: parsed.rawCount,
+      nextCursor: parsed.nextCursor == null
+          ? null
+          : '$_likeSecondPrefix${parsed.nextCursor}',
+      reachedEnd: parsed.reachedEnd,
+      repeated: parsed.repeated,
+      total: parsed.total,
     );
   }
 

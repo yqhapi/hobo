@@ -462,15 +462,20 @@ class _LikesPageState extends State<LikesPage> {
       for (var i = 0; i < _photos.length; i++)
         _photos[i].toPic(heroTag: 'liked-photo:${_photos[i].pid}:$i'),
     ];
-    final hasAnyMid = _photos.any((photo) => photo.mid.isNotEmpty);
+    final hasAnyStatus = _photos.any(
+      (photo) => photo.mid.isNotEmpty || photo.status != null,
+    );
     openImages(
       context,
       pics: pics,
       index: index,
       sourceCornerRadius: 3,
-      statusIds: hasAnyMid
+      statusIds: hasAnyStatus
           ? [for (final photo in _photos) photo.mid]
           : const <String>[],
+      statuses: hasAnyStatus
+          ? [for (final photo in _photos) photo.status]
+          : const <Status?>[],
     );
   }
 

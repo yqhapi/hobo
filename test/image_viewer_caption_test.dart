@@ -136,4 +136,33 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('查看微博正文')), findsNothing);
     handle.dispose();
   });
+
+  testWidgets('按张传入不同微博快照时直接显示作者与正文并支持点进原博', (tester) async {
+    final s1 = Status.from({
+      'id': '10001',
+      'mid': '10001',
+      'text': '侧拍花絮送达',
+      'user': {'id': '11', 'screen_name': '关晓彤工作室'},
+    })!;
+    final s2 = Status.from({
+      'id': '10002',
+      'mid': '10002',
+      'text': '',
+      'user': {'id': '12', 'screen_name': '纯图博主'},
+    })!;
+    var tapped = -1;
+    await pumpViewer(
+      tester,
+      ImageViewerPage(
+        pics: _pics,
+        statuses: [s1, s2],
+        onOpenStatus: (index) => tapped = index,
+      ),
+    );
+
+    expect(find.text('@关晓彤工作室：侧拍花絮送达'), findsOneWidget);
+    await tester.tap(find.text('@关晓彤工作室：侧拍花絮送达'));
+    await tester.pump();
+    expect(tapped, 0);
+  });
 }

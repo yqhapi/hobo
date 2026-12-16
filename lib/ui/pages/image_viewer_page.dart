@@ -33,6 +33,7 @@ class ImageViewerRoute extends PageRoute<void> {
     this.sourceCornerRadius = AppCorner.md,
     this.status,
     this.statusIds = const [],
+    this.statuses = const [],
     this.onOpenStatus,
   });
 
@@ -45,6 +46,10 @@ class ImageViewerRoute extends PageRoute<void> {
 
   /// 每张图各自的微博 id（个人页相册：一屏图来自很多条微博），和 [pics] 等长。
   final List<String> statusIds;
+
+  /// 每张图各自已知的微博快照（如「我的赞 → 图片」内嵌的 `mblog`），和 [pics] 等长；
+  /// 有快照时直接铺出底部博文简略框并点进详情，不用每翻一张都重新请求详情接口。
+  final List<Status?> statuses;
 
   /// 点简略框：参数是当前第几张图，由调用方决定跳去哪条正文。
   final void Function(int index)? onOpenStatus;
@@ -83,6 +88,7 @@ class ImageViewerRoute extends PageRoute<void> {
       sourceCornerRadius: sourceCornerRadius,
       status: status,
       statusIds: statusIds,
+      statuses: statuses,
       onOpenStatus: onOpenStatus,
     );
   }
@@ -195,6 +201,7 @@ class ImageViewerPage extends StatefulWidget {
     this.batchSaver,
     this.status,
     this.statusIds = const [],
+    this.statuses = const [],
     this.onOpenStatus,
   });
 
@@ -208,6 +215,9 @@ class ImageViewerPage extends StatefulWidget {
 
   /// 每张图各自的微博 id（个人页相册），和 [pics] 等长。
   final List<String> statusIds;
+
+  /// 每张图各自已知的微博快照（如「我的赞 → 图片」），和 [pics] 等长。
+  final List<Status?> statuses;
 
   /// 点简略框：参数是当前第几张图。
   final void Function(int index)? onOpenStatus;
@@ -337,6 +347,11 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       final text = _captionSummary(known);
       if (text.isNotEmpty) _captionTexts[known.id] = text;
     }
+    for (final item in widget.statuses) {
+      if (item == null || item.id.isEmpty) continue;
+      final text = _captionSummary(item, includeAuthor: true);
+      if (text.isNotEmpty) _captionTexts[item.id] = text;
+    }
     _ensureCaption(_index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_prepareLiveFor(_index));
@@ -363,6 +378,10 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   String _statusIdAt(int index) {
     if (index >= 0 && index < widget.statusIds.length) {
       final id = widget.statusIds[index];
+      if (id.isNotEmpty) return id;
+    }
+    if (index >= 0 && index < widget.statuses.length) {
+      final id = widget.statuses[index]?.id ?? '';
       if (id.isNotEmpty) return id;
     }
     return widget.status?.id ?? '';
@@ -395,9 +414,14 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     }
   }
 
-  static String _captionSummary(Status status) {
-    final text = status.plainText.trim();
-    return text.isEmpty ? '' : text.replaceAll(RegExp(r'\s+'), ' ');
+  static String _captionSummary(Status status, {bool includeAuthor = false}) {
+    final text = status.plainText.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (!includeAuthor) return text;
+    final author = status.user?.name.trim() ?? '';
+    if (text.isEmpty) {
+      return author.isEmpty ? '查看原微博' : '@$author · 查看原微博';
+    }
+    return author.isEmpty ? text : '@$author：$text';
   }
 
   String get _currentCaption => _captionTexts[_statusIdAt(_index)] ?? '';

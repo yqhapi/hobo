@@ -80,15 +80,22 @@ void openImages(
   double sourceCornerRadius = AppCorner.md,
   Status? status,
   List<String> statusIds = const [],
+  List<Status?> statuses = const [],
 }) {
   if (pics.isEmpty) return;
   // 有正文就给看图页底部的简略框：整组图同属一条微博时用 [status]，
-  // 个人页相册那种一屏图来自很多条微博的，按张给 [statusIds]。
+  // 个人页相册 / 我的赞图片这类一屏图来自很多条微博的，按张给 [statusIds] / [statuses]。
   final ids = statusIds.isNotEmpty
       ? statusIds
+      : statuses.any((s) => s != null && s.id.isNotEmpty)
+      ? [for (final s in statuses) s?.id ?? '']
       : status == null
       ? const <String>[]
       : List<String>.filled(pics.length, status.id);
+  final hasTarget =
+      ids.any((id) => id.isNotEmpty) ||
+      statuses.any((s) => s != null && s.id.isNotEmpty) ||
+      status != null;
   Navigator.of(context).push<void>(
     ImageViewerRoute(
       pics: pics,
@@ -96,9 +103,17 @@ void openImages(
       sourceCornerRadius: sourceCornerRadius,
       status: status,
       statusIds: ids,
-      onOpenStatus: ids.isEmpty
+      statuses: statuses,
+      onOpenStatus: !hasTarget
           ? null
           : (at) {
+              if (at >= 0 && at < statuses.length) {
+                final item = statuses[at];
+                if (item != null && item.id.isNotEmpty) {
+                  openStatus(context, item);
+                  return;
+                }
+              }
               if (status != null) {
                 openStatusById(context, status.id, status.mid, status: status);
                 return;

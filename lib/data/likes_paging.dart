@@ -6,9 +6,10 @@
 ///    以及 m 站容器 `230869<uid>_-_mix` 兜底；
 /// 2. **赞过的视频**：桌面端 `weibo.com/ajax/profile/getLikeList?uid=<uid>&cursor=<c>`
 ///    （`cursor` 游标分页，首屏 `0`，`next_cursor == -1` 到底）；
-/// 3. **赞过的图片**：m 站 `m.weibo.cn/api/container/getSecond?containerid=107803<uid>_-_photolike&page=<n>&count=24`
-///    （`card_type: 35 / 47` 里的 `pics[]`，支持实况图），并支持从赞过的微博流里
-///    兜底抽取图片，避免某个账号下 `photolike` 容器被收紧时变成空白。
+/// 3. **赞过的图片**：优先 m 站相册容器
+///    `m.weibo.cn/api/container/getIndex?containerid=231826<uid>_-_mobile_profile_album_-_photo_-_melike`
+///    （每张图都内嵌完整 `mblog`，看图页可直接展示原微博正文并跳转原博，`since_id` 翻页）；
+///    不可用时依次兜底「赞过的微博流抽图」与 `107803<uid>_-_photolike`。
 library;
 
 import 'json.dart';
@@ -314,6 +315,72 @@ LikedVideosPage parseLikedVideosPage(
   );
 }
 
+/// 解析 m 站 `api/container/getIndex?containerid=231826<uid>_-_mobile_profile_album_-_photo_-_melike`
+/// 的一页点赞图片（每张图内嵌完整 `mblog`，`cardlistInfo.since_id` 游标翻页）。
+LikedPhotosPage parseMelikePhotosPage(
+  Map<String, dynamic>? root, {
+  String? currentCursor,
+  Set<String> known = const {},
+}) {
+  final data = root?.obj('data');
+  final cardlistInfo = data?.obj('cardlistInfo');
+  final total =
+      cardlistInfo?.intOf('total', 0) ?? data?.intOf('count', 0) ?? 0;
+  final rawPics = <Map<String, dynamic>>[];
+
+  void collectPics(List<dynamic>? list) {
+    if (list == null) return;
+    for (final raw in list) {
+      final o = jObj(raw);
+      if (o != null) rawPics.add(o);
+    }
+  }
+
+  void collectCards(List<dynamic>? cards) {
+    if (cards == null) return;
+    for (final raw in cards) {
+      final card = jObj(raw);
+      if (card == null) continue;
+      collectPics(card.arr('pics'));
+      collectCards(card.arr('card_group'));
+    }
+  }
+
+  collectCards(data?.arr('cards'));
+  collectPics(data?.arr('pics'));
+
+  final photos = <LikedPhoto>[];
+  final seen = <String>{};
+  for (final pic in rawPics) {
+    final parsed = _parseLikedPhoto(pic);
+    if (parsed == null) continue;
+    if (!seen.add(parsed.pid)) continue;
+    photos.add(parsed);
+  }
+
+  final rawNext = (cardlistInfo?.str('since_id') ?? '').trim();
+  final cursorEnded =
+      rawNext.isEmpty ||
+      rawNext == '0' ||
+      (currentCursor != null &&
+          currentCursor.isNotEmpty &&
+          rawNext == currentCursor);
+  final repeated =
+      rawPics.isNotEmpty &&
+      photos.isNotEmpty &&
+      !photos.any((photo) => !known.contains(photo.pid));
+  final reachedEnd = rawPics.isEmpty || photos.isEmpty || cursorEnded;
+
+  return LikedPhotosPage(
+    photos: photos,
+    rawCount: rawPics.length,
+    nextCursor: reachedEnd || repeated ? null : rawNext,
+    reachedEnd: reachedEnd,
+    repeated: repeated,
+    total: total,
+  );
+}
+
 /// 解析 m 站 `api/container/getSecond?containerid=107803<uid>_-_photolike` 的一页点赞图片。
 ///
 /// 实测：
@@ -449,7 +516,9 @@ LikedPhoto? _parseLikedPhoto(Map<String, dynamic> o) {
   final live = liveVideoUrl(o);
 
   final mblog = o.obj('mblog');
+  final status = mblog == null ? null : Status.from(mblog);
   final mid = firstNonEmpty([
+    status?.id ?? '',
     o.str('mid'),
     mblog?.str('idstr') ?? '',
     mblog?.str('mid') ?? '',
@@ -462,6 +531,7 @@ LikedPhoto? _parseLikedPhoto(Map<String, dynamic> o) {
     large: large,
     live: live,
     mid: mid,
+    status: status,
   );
 }
 
