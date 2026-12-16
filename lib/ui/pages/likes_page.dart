@@ -549,9 +549,10 @@ class _LikesPageState extends State<LikesPage> {
 
   Widget _buildStatusesTab(BuildContext context) {
     if (_statuses.isEmpty) {
-      if (_statusesLoading || !_statusesStarted) {
+      if (_statusesLoading) {
         return const HoboLoading(label: '正在加载赞过的微博…');
       }
+      if (!_statusesStarted) return const SizedBox.shrink();
       return _emptyRefreshable(
         onRefresh: _refreshStatuses,
         title: _statusesError == null ? '还没有赞过的微博' : '赞过的微博没拉到',
@@ -615,9 +616,10 @@ class _LikesPageState extends State<LikesPage> {
 
   Widget _buildVideosTab(BuildContext context) {
     if (_videos.isEmpty) {
-      if (_videosLoading || !_videosStarted) {
+      if (_videosLoading) {
         return const HoboLoading(label: '正在加载赞过的视频…');
       }
+      if (!_videosStarted) return const SizedBox.shrink();
       return _emptyRefreshable(
         onRefresh: _refreshVideos,
         title: _videosError != null
@@ -693,9 +695,10 @@ class _LikesPageState extends State<LikesPage> {
 
   Widget _buildPhotosTab(BuildContext context) {
     if (_photos.isEmpty) {
-      if (_photosLoading || !_photosStarted) {
+      if (_photosLoading) {
         return const HoboLoading(label: '正在加载赞过的图片…');
       }
+      if (!_photosStarted) return const SizedBox.shrink();
       return _emptyRefreshable(
         onRefresh: _refreshPhotos,
         title: _photosError == null ? '还没有赞过的图片' : '赞过的图片没拉到',
