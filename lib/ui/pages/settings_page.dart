@@ -11,7 +11,6 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
-import '../../data/update.dart';
 import '../routes.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/capsule.dart';
@@ -19,9 +18,8 @@ import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
-import '../widgets/update_dialog.dart';
 
-/// 设置。分组照 Kotlin 版：外观 / 浏览 / 互动 / 更新 / 数据 / 账号 / 关于。
+/// 设置。分组：外观 / 浏览 / 互动 / 数据 / 账号 / 关于。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -30,8 +28,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool _checkingUpdate = false;
-
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<Settings>();
@@ -153,6 +149,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const GlyphIcon(HoboGlyphs.list, size: 20),
                 showChevron: true,
                 onPressed: () => _pickFeedTabs(settings),
+              ),
+              HoboRow(
+                title: '启动时刷新关注',
+                subtitle: '每次打开 App 时自动刷新「关注」页获取最新微博',
+                leading: const GlyphIcon(HoboGlyphs.refresh, size: 20),
+                trailing: Switch(
+                  value: settings.refreshFollowOnLaunch,
+                  onChanged: settings.applyRefreshFollowOnLaunch,
+                ),
               ),
               HoboRow(
                 title: '本地关注取数账号',
@@ -296,39 +301,6 @@ class _SettingsPageState extends State<SettingsPage> {
             spacing: settings.commentSpacing,
           ),
           HoboSection(
-            title: '更新',
-            children: [
-              HoboRow(
-                title: '自动检查更新',
-                subtitle: '启动时检测 GitHub 新版本并在首页提醒',
-                leading: const GlyphIcon(HoboGlyphs.refresh, size: 20),
-                trailing: Switch(
-                  value: settings.autoCheckUpdate,
-                  onChanged: settings.applyAutoCheckUpdate,
-                ),
-              ),
-              HoboRow(
-                title: '检查更新',
-                subtitle: _checkingUpdate
-                    ? '正在检查新版本…'
-                    : '当前版本 $_version',
-                leading: const GlyphIcon(HoboGlyphs.download, size: 20),
-                trailing: _checkingUpdate
-                    ? const ActivityIndicator(size: 18)
-                    : null,
-                showChevron: !_checkingUpdate,
-                onPressed: _checkUpdate,
-              ),
-              HoboRow(
-                title: 'GitHub 发布页',
-                subtitle: '查看最新版本说明与安装包',
-                leading: const GlyphIcon(HoboGlyphs.openExternal, size: 20),
-                showChevron: true,
-                onPressed: () => openReleasePage(context),
-              ),
-            ],
-          ),
-          HoboSection(
             title: '数据',
             children: [
               HoboRow(
@@ -445,8 +417,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
-
-  String get _version => Updater.versionLabel;
 
   /// 「平板模式」的副标题：说清现在是什么形态、为什么。
   String _tabletSummary(BuildContext context, Settings settings) {
@@ -664,37 +634,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (picked == null) return;
     settings.applyTabletLayout(picked);
-  }
-
-  Future<void> _checkUpdate() async {
-    if (_checkingUpdate) return;
-    setState(() => _checkingUpdate = true);
-    try {
-      final settings = context.read<Settings>();
-      final result = await Updater.checkForUpdate(
-        settings: settings,
-        force: true,
-      );
-      if (!mounted) return;
-      if (result.hasUpdate) {
-        final info = result.update!;
-        final action = await showUpdateDialog(
-          context,
-          info,
-          currentVersion: result.currentVersion,
-          showDontRemind: false,
-        );
-        if (mounted && action.update) {
-          await openReleasePage(context, info);
-        }
-      } else if (result.error != null) {
-        showHoboToast(context, result.error!, level: BannerLevel.warning);
-      } else {
-        showHoboToast(context, '当前已是最新版本（v${result.currentVersion}）');
-      }
-    } finally {
-      if (mounted) setState(() => _checkingUpdate = false);
-    }
   }
 
   Future<void> _showDonation() async {

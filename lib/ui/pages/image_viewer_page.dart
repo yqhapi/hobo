@@ -14,6 +14,7 @@ import '../../data/media_saver.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../routes.dart' show openLogin;
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/image_actions.dart' show formatBatchSaveSummary;
@@ -34,6 +35,7 @@ class ImageViewerRoute extends PageRoute<void> {
     this.status,
     this.statusIds = const [],
     this.statuses = const [],
+    this.initialLiked = false,
     this.onOpenStatus,
   });
 
@@ -50,6 +52,9 @@ class ImageViewerRoute extends PageRoute<void> {
   /// 每张图各自已知的微博快照（如「我的赞 → 图片」内嵌的 `mblog`），和 [pics] 等长；
   /// 有快照时直接铺出底部博文简略框并点进详情，不用每翻一张都重新请求详情接口。
   final List<Status?> statuses;
+
+  /// 打开时图片是否默认处于已赞状态（如从本人「我的赞 → 图片」进入）。
+  final bool initialLiked;
 
   /// 点简略框：参数是当前第几张图，由调用方决定跳去哪条正文。
   final void Function(int index)? onOpenStatus;
@@ -89,6 +94,7 @@ class ImageViewerRoute extends PageRoute<void> {
       status: status,
       statusIds: statusIds,
       statuses: statuses,
+      initialLiked: initialLiked,
       onOpenStatus: onOpenStatus,
     );
   }
@@ -202,6 +208,7 @@ class ImageViewerPage extends StatefulWidget {
     this.status,
     this.statusIds = const [],
     this.statuses = const [],
+    this.initialLiked = false,
     this.onOpenStatus,
   });
 
@@ -218,6 +225,9 @@ class ImageViewerPage extends StatefulWidget {
 
   /// 每张图各自已知的微博快照（如「我的赞 → 图片」），和 [pics] 等长。
   final List<Status?> statuses;
+
+  /// 打开时图片是否默认处于已赞状态（如从本人「我的赞 → 图片」进入）。
+  final bool initialLiked;
 
   /// 点简略框：参数是当前第几张图。
   final void Function(int index)? onOpenStatus;
@@ -328,6 +338,10 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   final Map<String, String> _captionTexts = {};
   final Set<String> _captionLoading = {};
 
+  /// 单张图片点赞状态（按页下标缓存，并同步写入 [Repo.photoLikeState]）。
+  final Map<int, bool> _photoLikedOverrides = {};
+  final Set<int> _photoLiking = {};
+
   double get _dragProgress =>
       (_dragOffset.dy.abs() / _maxDragExtent).clamp(0.0, 1.0);
 
@@ -385,6 +399,81 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       if (id.isNotEmpty) return id;
     }
     return widget.status?.id ?? '';
+  }
+
+  /// 用于解析单张图片 `object_id` 的所属微博 id（兜底读 [Pic.statusId]）。
+  String _photoStatusIdAt(int index) {
+    final fromCaption = _statusIdAt(index);
+    if (fromCaption.isNotEmpty) return fromCaption;
+    if (index >= 0 && index < widget.pics.length) {
+      return widget.pics[index].statusId.trim();
+    }
+    return '';
+  }
+
+  bool _canLikePhotoAt(int index) {
+    if (index < 0 || index >= widget.pics.length) return false;
+    final pic = widget.pics[index];
+    if (pic.objectId.trim().isNotEmpty) return true;
+    return _photoStatusIdAt(index).isNotEmpty && pic.effectivePid.isNotEmpty;
+  }
+
+  bool _isPhotoLikedAt(int index) {
+    final local = _photoLikedOverrides[index];
+    if (local != null) return local;
+    final pic = widget.pics[index.clamp(0, widget.pics.length - 1)];
+    final fromRepo = context.read<Repo>().photoLikeState(pic);
+    if (fromRepo != null) return fromRepo;
+    return widget.initialLiked;
+  }
+
+  Future<void> _togglePhotoLike(int index) async {
+    if (!_canLikePhotoAt(index) || _photoLiking.contains(index)) return;
+    final repo = context.read<Repo>();
+    if (!repo.hasSession()) {
+      showHoboToast(context, '登录后可点赞', level: BannerLevel.warning);
+      openLogin(context);
+      return;
+    }
+    final pic = widget.pics[index];
+    final prevLiked = _isPhotoLikedAt(index);
+    if (!prevLiked && context.read<Settings>().confirmLike) {
+      final ok = await showHoboConfirm(
+        context,
+        title: '确认点赞这张图片？',
+        confirmText: '点赞',
+      );
+      if (ok != true || !mounted) return;
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _photoLiking.add(index);
+      _photoLikedOverrides[index] = !prevLiked;
+    });
+    try {
+      final objectId = await repo.resolvePhotoObjectId(
+        pic,
+        statusId: _photoStatusIdAt(index),
+      );
+      if (objectId.isEmpty) {
+        throw Exception('未获取到该图片的点赞标识');
+      }
+      await repo.likePhoto(
+        objectId: objectId,
+        liked: prevLiked,
+        pid: pic.effectivePid,
+      );
+      if (mounted) {
+        showHoboToast(context, prevLiked ? '已取消赞' : '已赞图片');
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => _photoLikedOverrides[index] = prevLiked);
+        showHoboToast(context, e.toString(), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) setState(() => _photoLiking.remove(index));
+    }
   }
 
   /// 相册里每张图来自不同微博，正文按当前这张现拉；拉不到就不显示简略框。
@@ -1123,7 +1212,10 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                         index: _index,
                         total: widget.pics.length,
                         pic: current,
-                        saving: _saving,
+                        saving: _saving || _savingAll,
+                        progressLabel: _savingAll
+                            ? '保存中 $_saveAllCurrent/${_saveAllTotal > 0 ? _saveAllTotal : widget.pics.length}'
+                            : null,
                         onSave: _saveCurrent,
                         onMore: () => _showActions(_index),
                       ),
@@ -1146,36 +1238,29 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (current.isLive)
+                          if (current.isLive || _canLikePhotoAt(_index))
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                               ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: _LiveControls(
-                                  state: _liveState,
-                                  playing: _livePlaying,
-                                  muted: _liveMuted,
-                                  onTogglePlay: _onLivePillTap,
-                                  onToggleMute: _toggleLiveMute,
-                                ),
-                              ),
-                            ),
-                          // 保存全部在简略框上方：框贴底、按钮浮在它头顶，
-                          // 手滑到框上想点正文时不会先点到按钮。
-                          if (widget.pics.length > 1)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _SaveAllPill(
-                                  total: widget.pics.length,
-                                  saving: _savingAll,
-                                  current: _saveAllCurrent,
-                                  savingTotal: _saveAllTotal,
-                                  onTap: _saveAll,
-                                ),
+                              child: Row(
+                                children: [
+                                  if (current.isLive)
+                                    _LiveControls(
+                                      state: _liveState,
+                                      playing: _livePlaying,
+                                      muted: _liveMuted,
+                                      onTogglePlay: _onLivePillTap,
+                                      onToggleMute: _toggleLiveMute,
+                                    ),
+                                  const Spacer(),
+                                  if (_canLikePhotoAt(_index))
+                                    _PhotoLikePill(
+                                      liked: _isPhotoLikedAt(_index),
+                                      busy: _photoLiking.contains(_index),
+                                      onTap: () => _togglePhotoLike(_index),
+                                    ),
+                                ],
                               ),
                             ),
                           if (_currentCaption.isNotEmpty)
@@ -1792,60 +1877,53 @@ class _CaptionBox extends StatelessWidget {
   }
 }
 
-class _SaveAllPill extends StatelessWidget {
-  const _SaveAllPill({
-    required this.total,
-    required this.saving,
-    required this.current,
-    required this.savingTotal,
+class _PhotoLikePill extends StatelessWidget {
+  const _PhotoLikePill({
+    required this.liked,
+    required this.busy,
     required this.onTap,
   });
 
-  final int total;
-  final bool saving;
-  final int current;
-  final int savingTotal;
+  final bool liked;
+  final bool busy;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = context.colorScheme.primary;
-    final label = saving
-        ? '保存中 $current/${savingTotal > 0 ? savingTotal : total}'
-        : '保存全部 ($total)';
+    const activeColor = Color(0xFFFF6B4A);
     return Semantics(
       button: true,
-      label: saving ? label : '一键保存所有图片（$total 张）',
+      label: liked ? '取消赞图片' : '赞这张图片',
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Container(
           height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 13),
           decoration: ShapeDecoration(
-            color: saving
-                ? activeColor.withValues(alpha: 0.85)
+            color: liked
+                ? activeColor.withValues(alpha: 0.24)
                 : const Color(0x8A141414),
             shape: AppShape.full,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (saving)
+              if (busy)
                 const ActivityIndicator(size: 14, color: Color(0xFFFFFFFF))
               else
-                const GlyphIcon(
-                  HoboGlyphs.download,
+                GlyphIcon(
+                  liked ? HoboGlyphs.like : HoboGlyphs.likeOutline,
                   size: 16,
-                  color: Color(0xFFFFFFFF),
+                  color: liked ? activeColor : const Color(0xFFFFFFFF),
                 ),
               const SizedBox(width: 6),
               Text(
-                label,
+                liked ? '已赞' : '赞',
                 style: AppTextStyle.caption1.of(context).copyWith(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: const Color(0xFFFFFFFF),
+                  color: liked ? activeColor : const Color(0xFFFFFFFF),
                 ),
               ),
             ],
@@ -1862,6 +1940,7 @@ class _TopBar extends StatelessWidget {
     required this.total,
     required this.pic,
     required this.saving,
+    this.progressLabel,
     required this.onSave,
     required this.onMore,
   });
@@ -1870,6 +1949,7 @@ class _TopBar extends StatelessWidget {
   final int total;
   final Pic pic;
   final bool saving;
+  final String? progressLabel;
   final VoidCallback onSave;
   final VoidCallback onMore;
 
@@ -1897,7 +1977,7 @@ class _TopBar extends StatelessWidget {
           ),
           const Spacer(),
           Text(
-            '${index + 1} / $total',
+            progressLabel ?? '${index + 1} / $total',
             style: AppTextStyle.footnote.of(context).copyWith(
               fontSize: 13,
               color: const Color(0xFFFFFFFF),

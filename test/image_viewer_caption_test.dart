@@ -111,7 +111,7 @@ void main() {
     expect(find.text('第一段 第二段'), findsOneWidget);
   });
 
-  testWidgets('一键保存在简略框上方，页码点留在最底下', (tester) async {
+  testWidgets('不再显示右下角重复保存全部按钮，简略框贴在页码点上方', (tester) async {
     await pumpViewer(
       tester,
       ImageViewerPage(
@@ -122,9 +122,8 @@ void main() {
     );
 
     final caption = tester.getRect(find.text('底部这块正文'));
-    final pill = tester.getRect(find.text('保存全部 (2)'));
     final screen = tester.getSize(find.byType(ImageViewerPage));
-    expect(pill.bottom, lessThanOrEqualTo(caption.top));
+    expect(find.textContaining('保存全部'), findsNothing);
     // 框下面还留着页码点的位置。
     expect(caption.bottom, lessThan(screen.height - 20));
   });

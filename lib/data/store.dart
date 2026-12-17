@@ -13,6 +13,8 @@ import 'package:path/path.dart' as p;
 import 'cookie_vault.dart';
 import 'follow_tags.dart';
 import 'json.dart';
+import 'library_search.dart';
+import 'likes_paging.dart';
 import 'models.dart';
 import 'super_topic.dart';
 
@@ -742,6 +744,91 @@ class Store {
     final file = _file(_feedSnapshotsFile);
     _enqueueDiskOp(_feedSnapshotsFile, () async {
       if (await file.exists()) await file.delete();
+    });
+  }
+
+  // ---- 我的赞与收藏本地索引缓存：按账号 + 栏目独立落盘，支持秒开与全量搜索 ----
+
+  static String _libraryCacheFile(String owner, String bucket) {
+    final safeOwner = (owner.isEmpty ? 'guest' : owner).replaceAll(
+      RegExp(r'[^a-zA-Z0-9_-]'),
+      '_',
+    );
+    final safeBucket = bucket.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return 'library_${safeBucket}_$safeOwner.json';
+  }
+
+  LibraryStatusCache? libraryStatusCache(String owner, String bucket) {
+    final raw = _readObject(_libraryCacheFile(owner, bucket));
+    final list = raw['items'];
+    if (list is! List || list.isEmpty) return null;
+    final items = <Status>[];
+    for (final entry in list) {
+      final status = Status.from(jObj(entry));
+      if (status != null) items.add(status);
+    }
+    if (items.isEmpty) return null;
+    final rawCursor = raw['nextCursor']?.toString().trim() ?? '';
+    return LibraryStatusCache(
+      items: items,
+      nextCursor: rawCursor.isEmpty ? null : rawCursor,
+      repeated: raw['repeated'] == true,
+      skipped: _toInt(raw['skipped']),
+      updatedAt: _toInt(raw['updatedAt']),
+    );
+  }
+
+  void saveLibraryStatusCache(
+    String owner,
+    String bucket,
+    LibraryStatusCache cache,
+  ) {
+    final name = _libraryCacheFile(owner, bucket);
+    _write(name, {
+      'nextCursor': cache.nextCursor,
+      'repeated': cache.repeated,
+      'skipped': cache.skipped,
+      'updatedAt': cache.updatedAt > 0
+          ? cache.updatedAt
+          : DateTime.now().millisecondsSinceEpoch,
+      'items': [for (final status in cache.items) status.toJson()],
+    });
+  }
+
+  LibraryPhotoCache? libraryPhotoCache(String owner, String bucket) {
+    final raw = _readObject(_libraryCacheFile(owner, bucket));
+    final list = raw['photos'];
+    if (list is! List || list.isEmpty) return null;
+    final photos = <LikedPhoto>[];
+    for (final entry in list) {
+      final photo = LikedPhoto.fromCacheJson(jObj(entry));
+      if (photo != null) photos.add(photo);
+    }
+    if (photos.isEmpty) return null;
+    final rawCursor = raw['nextCursor']?.toString().trim() ?? '';
+    return LibraryPhotoCache(
+      photos: photos,
+      nextCursor: rawCursor.isEmpty ? null : rawCursor,
+      repeated: raw['repeated'] == true,
+      total: _toInt(raw['total']),
+      updatedAt: _toInt(raw['updatedAt']),
+    );
+  }
+
+  void saveLibraryPhotoCache(
+    String owner,
+    String bucket,
+    LibraryPhotoCache cache,
+  ) {
+    final name = _libraryCacheFile(owner, bucket);
+    _write(name, {
+      'nextCursor': cache.nextCursor,
+      'repeated': cache.repeated,
+      'total': cache.total,
+      'updatedAt': cache.updatedAt > 0
+          ? cache.updatedAt
+          : DateTime.now().millisecondsSinceEpoch,
+      'photos': [for (final photo in cache.photos) photo.toCacheJson()],
     });
   }
 

@@ -13,6 +13,7 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../routes.dart';
+import '../theme.dart' show formatCount;
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/video_seek_bar.dart';
@@ -201,10 +202,18 @@ List<VideoPlaybackAttempt> buildVideoPlaybackAttempts(
 ///    于是「拖进度条」变成「把整页往右拖」。声明了横向拖动之后，
 ///    进度条在命中测试里更深、先进竞技场，拖动归它、页面不动。
 class VideoPage extends StatefulWidget {
-  const VideoPage({super.key, required this.videos, this.initialIndex = 0});
+  const VideoPage({
+    super.key,
+    required this.videos,
+    this.initialIndex = 0,
+    this.status,
+  });
 
   final List<VideoInfo> videos;
   final int initialIndex;
+
+  /// 可选：打开时已知的所属微博快照，用于直接展示点赞状态与点赞数。
+  final Status? status;
 
   @override
   State<VideoPage> createState() => _VideoPageState();
@@ -249,17 +258,99 @@ class _VideoPageState extends State<VideoPage> {
   bool _controlsVisible = true;
   Timer? _hideTimer;
 
+  // 当前视频对应微博的点赞状态（点赞后同步进入「我的赞 → 视频」）。
+  bool _liked = false;
+  int _likeCount = 0;
+  bool _liking = false;
+  String _loadedLikeStatusId = '';
+
   /// 当前主题亮度：本页是纯黑底，离开时要把状态栏图标改回主题那一档。
   Brightness _themeBrightness = Brightness.light;
 
   String get _url => normalizeMediaUrl(_quality?.url ?? _video.url);
+
+  String get _likeStatusId {
+    final fromVideo = _video.statusId.trim();
+    if (fromVideo.isNotEmpty) return fromVideo;
+    return widget.status?.id.trim() ?? '';
+  }
 
   @override
   void initState() {
     super.initState();
     // 倍速跟着设置走：上一篇调过的档，下一篇打开还是它。
     _speed = context.read<Settings>().videoSpeed;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _init());
+    final initialStatus = widget.status;
+    if (initialStatus != null &&
+        initialStatus.id.isNotEmpty &&
+        (_video.statusId.isEmpty || initialStatus.id == _video.statusId)) {
+      _liked = initialStatus.liked;
+      _likeCount = initialStatus.attitudes;
+      _loadedLikeStatusId = initialStatus.id;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_init());
+      unawaited(_ensureLikeState());
+    });
+  }
+
+  Future<void> _ensureLikeState() async {
+    final statusId = _likeStatusId;
+    if (statusId.isEmpty || statusId == _loadedLikeStatusId) return;
+    _loadedLikeStatusId = statusId;
+    try {
+      final status = await context.read<Repo>().detail(statusId);
+      if (!mounted || status == null || _likeStatusId != statusId) return;
+      setState(() {
+        _liked = status.liked;
+        _likeCount = status.attitudes;
+      });
+    } on Object {
+      // 拉不到详情不影响视频播放与手动点赞。
+    }
+  }
+
+  Future<void> _toggleLike() async {
+    final statusId = _likeStatusId;
+    if (statusId.isEmpty || _liking) return;
+    final repo = context.read<Repo>();
+    if (!repo.hasSession()) {
+      showHoboToast(context, '登录后可点赞', level: BannerLevel.warning);
+      openLogin(context);
+      return;
+    }
+    final prevLiked = _liked;
+    final prevCount = _likeCount;
+    if (!prevLiked && context.read<Settings>().confirmLike) {
+      final ok = await showHoboConfirm(
+        context,
+        title: '确认点赞？',
+        confirmText: '点赞',
+      );
+      if (ok != true || !mounted) return;
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _liking = true;
+      _liked = !prevLiked;
+      _likeCount = (prevCount + (prevLiked ? -1 : 1)).clamp(0, 1 << 30);
+    });
+    try {
+      await repo.like(statusId, liked: prevLiked);
+      if (mounted) {
+        showHoboToast(context, prevLiked ? '已取消赞' : '已赞');
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _liked = prevLiked;
+          _likeCount = prevCount;
+        });
+        showHoboToast(context, e.toString(), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) setState(() => _liking = false);
+    }
   }
 
   @override
@@ -303,6 +394,13 @@ class _VideoPageState extends State<VideoPage> {
         statusId,
         preferDesktop: _preferDesktopRefresh(_video),
       );
+      if (status != null && mounted && _likeStatusId == statusId) {
+        setState(() {
+          _liked = status.liked;
+          _likeCount = status.attitudes;
+          _loadedLikeStatusId = status.id;
+        });
+      }
       final freshList = status?.videos.isNotEmpty == true
           ? status!.videos
           : (status?.retweeted?.videos ?? const <VideoInfo>[]);
@@ -347,6 +445,7 @@ class _VideoPageState extends State<VideoPage> {
     });
     await previous?.dispose();
     if (!mounted) return;
+    unawaited(_ensureLikeState());
     await _init();
     if (mounted) setState(() => _advancing = false);
   }
@@ -903,6 +1002,10 @@ class _VideoPageState extends State<VideoPage> {
                         playlist: _videos.length > 1,
                         onPrevious: _hasPrevious ? () => _step(-1) : null,
                         onNext: _hasNext ? () => _step(1) : null,
+                        canLike: _likeStatusId.isNotEmpty,
+                        liked: _liked,
+                        likeCount: _likeCount,
+                        onToggleLike: _toggleLike,
                       ),
                     ),
                   ),
@@ -1198,6 +1301,10 @@ class _Controls extends StatefulWidget {
     this.playlist = false,
     this.onPrevious,
     this.onNext,
+    this.canLike = false,
+    this.liked = false,
+    this.likeCount = 0,
+    this.onToggleLike,
   });
 
   final VideoPlayerController controller;
@@ -1213,6 +1320,10 @@ class _Controls extends StatefulWidget {
   final bool playlist;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
+  final bool canLike;
+  final bool liked;
+  final int likeCount;
+  final VoidCallback? onToggleLike;
 
   @override
   State<_Controls> createState() => _ControlsState();
@@ -1320,6 +1431,10 @@ class _ControlsState extends State<_Controls> {
                     ),
                     const SizedBox(width: 4),
                   ],
+                  if (widget.canLike && widget.onToggleLike != null) ...[
+                    _buildLikeButton(),
+                    const SizedBox(width: 4),
+                  ],
                   _buildSpeedPill(),
                   const SizedBox(width: 6),
                   _iconButton(
@@ -1334,6 +1449,49 @@ class _ControlsState extends State<_Controls> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildLikeButton() {
+    const activeColor = Color(0xFFFF6B4A);
+    final label = widget.likeCount > 0 ? formatCount(widget.likeCount) : '赞';
+    return Semantics(
+      button: true,
+      label: widget.liked ? '取消赞 $label' : '点赞 $label',
+      child: GestureDetector(
+        onTap: widget.onToggleLike,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: widget.liked
+                ? activeColor.withValues(alpha: 0.22)
+                : const Color(0x33FFFFFF),
+            shape: AppShape.full,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GlyphIcon(
+                widget.liked ? HoboGlyphs.like : HoboGlyphs.likeOutline,
+                size: 16,
+                color: widget.liked ? activeColor : const Color(0xFFFFFFFF),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: AppTextStyle.caption1.of(context).copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: widget.liked ? activeColor : const Color(0xFFFFFFFF),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

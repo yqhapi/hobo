@@ -5,16 +5,19 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/library_search.dart';
 import '../../data/likes_paging.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../../data/store.dart';
 import '../routes.dart';
 import '../theme.dart' show formatCount, sizedImageUrl;
 import '../widgets/capsule.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/image_actions.dart';
+import '../widgets/library_search_bar.dart';
 import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/status_card.dart';
@@ -60,6 +63,13 @@ class _LikesPageState extends State<LikesPage> {
   bool _videoGrid = true;
   bool _loadQueued = false;
 
+  // ---- 搜索与后台全量同步 ----
+  final TextEditingController _searchController = TextEditingController();
+  bool _searchOpen = false;
+  String _query = '';
+  LikesTab? _syncingTab;
+  bool _cancelSync = false;
+
   // ---- 微博栏状态 ----
   final List<Status> _statuses = [];
   bool _statusesStarted = false;
@@ -99,6 +109,9 @@ class _LikesPageState extends State<LikesPage> {
     return name.isEmpty ? '赞过' : '$name的赞';
   }
 
+  String get _cacheOwner =>
+      _viewingSelf ? (context.read<Repo>().session?.uid ?? '') : '';
+
   @override
   void initState() {
     super.initState();
@@ -108,15 +121,171 @@ class _LikesPageState extends State<LikesPage> {
     });
   }
 
+  @override
+  void dispose() {
+    _cancelSync = true;
+    _searchController.dispose();
+    super.dispose();
+  }
+
   void _selectTab(LikesTab tab) {
     if (tab == _tab) return;
+    if (_syncingTab != null && _syncingTab != tab) {
+      _cancelSync = true;
+    }
     setState(() => _tab = tab);
     _ensureTab(tab);
   }
 
+  void _toggleSearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchController.clear();
+        _query = '';
+      }
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() => _query = '');
+  }
+
+  void _hydrateTabCache(LikesTab tab) {
+    if (!_viewingSelf) return;
+    final owner = _cacheOwner;
+    if (owner.isEmpty) return;
+    final store = context.read<Store>();
+    switch (tab) {
+      case LikesTab.weibo:
+        final cached = store.libraryStatusCache(owner, 'likes_weibo');
+        if (cached != null && _statuses.isEmpty) {
+          _statuses
+            ..clear()
+            ..addAll(cached.items);
+          _statusesCursor = cached.nextCursor;
+          _statusesRepeated = cached.repeated;
+          _statusesSkipped = cached.skipped;
+        }
+      case LikesTab.video:
+        final cached = store.libraryStatusCache(owner, 'likes_video');
+        if (cached != null && _videos.isEmpty) {
+          _videos
+            ..clear()
+            ..addAll(cached.items);
+          _videosCursor = cached.nextCursor;
+          _videosRepeated = cached.repeated;
+          _videosSkipped = cached.skipped;
+        }
+      case LikesTab.photo:
+        final cached = store.libraryPhotoCache(owner, 'likes_photo');
+        if (cached != null && _photos.isEmpty) {
+          _photos
+            ..clear()
+            ..addAll(cached.photos);
+          _photosCursor = cached.nextCursor;
+          _photosRepeated = cached.repeated;
+          _photosTotal = cached.total;
+        }
+    }
+  }
+
+  void _saveTabCache(LikesTab tab) {
+    if (!_viewingSelf || !mounted) return;
+    final owner = _cacheOwner;
+    if (owner.isEmpty) return;
+    final store = context.read<Store>();
+    switch (tab) {
+      case LikesTab.weibo:
+        store.saveLibraryStatusCache(
+          owner,
+          'likes_weibo',
+          LibraryStatusCache(
+            items: List<Status>.from(_statuses),
+            nextCursor: _statusesCursor,
+            repeated: _statusesRepeated,
+            skipped: _statusesSkipped,
+          ),
+        );
+      case LikesTab.video:
+        store.saveLibraryStatusCache(
+          owner,
+          'likes_video',
+          LibraryStatusCache(
+            items: List<Status>.from(_videos),
+            nextCursor: _videosCursor,
+            repeated: _videosRepeated,
+            skipped: _videosSkipped,
+          ),
+        );
+      case LikesTab.photo:
+        store.saveLibraryPhotoCache(
+          owner,
+          'likes_photo',
+          LibraryPhotoCache(
+            photos: List<LikedPhoto>.from(_photos),
+            nextCursor: _photosCursor,
+            repeated: _photosRepeated,
+            total: _photosTotal,
+          ),
+        );
+    }
+  }
+
+  Future<void> _startSyncAll(LikesTab tab) async {
+    if (_syncingTab != null) return;
+    setState(() {
+      _syncingTab = tab;
+      _cancelSync = false;
+    });
+    try {
+      while (mounted && !_cancelSync && _tab == tab) {
+        final hasMore = switch (tab) {
+          LikesTab.weibo =>
+            _statusesCursor != null && _statusesCursor!.isNotEmpty,
+          LikesTab.video => _videosCursor != null && _videosCursor!.isNotEmpty,
+          LikesTab.photo => _photosCursor != null && _photosCursor!.isNotEmpty,
+        };
+        if (!hasMore) break;
+        switch (tab) {
+          case LikesTab.weibo:
+            await _loadMoreStatuses();
+            if (_statusesError != null) _cancelSync = true;
+          case LikesTab.video:
+            await _loadMoreVideos();
+            if (_videosError != null) _cancelSync = true;
+          case LikesTab.photo:
+            await _loadMorePhotos();
+            if (_photosError != null) _cancelSync = true;
+        }
+        if (!mounted || _cancelSync) break;
+        final stillHasMore = switch (tab) {
+          LikesTab.weibo =>
+            _statusesCursor != null && _statusesCursor!.isNotEmpty,
+          LikesTab.video => _videosCursor != null && _videosCursor!.isNotEmpty,
+          LikesTab.photo => _photosCursor != null && _photosCursor!.isNotEmpty,
+        };
+        if (!stillHasMore) break;
+        await Future<void>.delayed(const Duration(milliseconds: 420));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _syncingTab = null;
+          _cancelSync = false;
+        });
+      }
+    }
+  }
+
+  void _stopSync() {
+    _cancelSync = true;
+  }
+
   /// 滚动通知可能在布局期间触发，推到帧末再续页，避免帧内 setState 断言。
   void _scheduleLoadMore(LikesTab tab) {
-    if (_loadQueued) return;
+    if (_loadQueued || _syncingTab == tab) return;
     _loadQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadQueued = false;
@@ -134,6 +303,7 @@ class _LikesPageState extends State<LikesPage> {
 
   void _ensureTab(LikesTab tab) {
     if (_viewingSelf && !context.read<Repo>().hasSession()) return;
+    _hydrateTabCache(tab);
     switch (tab) {
       case LikesTab.weibo:
         if (!_statusesStarted) unawaited(_refreshStatuses());
@@ -162,18 +332,26 @@ class _LikesPageState extends State<LikesPage> {
       _statusesError = null;
     });
     try {
+      final hadCache = _statuses.isNotEmpty;
+      final existing = List<Status>.from(_statuses);
+      final oldCursor = _statusesCursor;
+      final oldRepeated = _statusesRepeated;
       final page = await repo.likedStatuses(uid: widget.uid, force: true);
       if (!mounted) return;
+      final merged = hadCache
+          ? mergeHeadStatuses(fresh: page.items, cached: existing)
+          : (items: page.items, overlapped: false);
       setState(() {
         _statuses
           ..clear()
-          ..addAll(page.items);
-        _statusesCursor = page.nextCursor;
-        _statusesRepeated = page.repeated;
-        _statusesSkipped = page.skipped;
+          ..addAll(merged.items);
+        _statusesCursor = hadCache ? oldCursor : page.nextCursor;
+        _statusesRepeated = hadCache ? oldRepeated : page.repeated;
+        _statusesSkipped = hadCache ? _statusesSkipped : page.skipped;
         _statusesError = null;
         _statusesLoading = false;
       });
+      _saveTabCache(LikesTab.weibo);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -210,6 +388,7 @@ class _LikesPageState extends State<LikesPage> {
         _statusesSkipped += page.skipped;
         _statusesLoadingMore = false;
       });
+      _saveTabCache(LikesTab.weibo);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -232,19 +411,27 @@ class _LikesPageState extends State<LikesPage> {
       _videosPrivacyRestricted = false;
     });
     try {
+      final hadCache = _videos.isNotEmpty;
+      final existing = List<Status>.from(_videos);
+      final oldCursor = _videosCursor;
+      final oldRepeated = _videosRepeated;
       final page = await repo.likedVideos(uid: widget.uid, force: true);
       if (!mounted) return;
+      final merged = hadCache
+          ? mergeHeadStatuses(fresh: page.items, cached: existing)
+          : (items: page.items, overlapped: false);
       setState(() {
         _videos
           ..clear()
-          ..addAll(page.items);
-        _videosCursor = page.nextCursor;
-        _videosRepeated = page.repeated;
+          ..addAll(merged.items);
+        _videosCursor = hadCache ? oldCursor : page.nextCursor;
+        _videosRepeated = hadCache ? oldRepeated : page.repeated;
         _videosPrivacyRestricted = page.privacyRestricted;
-        _videosSkipped = page.skipped;
+        _videosSkipped = hadCache ? _videosSkipped : page.skipped;
         _videosError = null;
         _videosLoading = false;
       });
+      _saveTabCache(LikesTab.video);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -281,6 +468,7 @@ class _LikesPageState extends State<LikesPage> {
         _videosSkipped += page.skipped;
         _videosLoadingMore = false;
       });
+      _saveTabCache(LikesTab.video);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -302,18 +490,26 @@ class _LikesPageState extends State<LikesPage> {
       _photosError = null;
     });
     try {
+      final hadCache = _photos.isNotEmpty;
+      final existing = List<LikedPhoto>.from(_photos);
+      final oldCursor = _photosCursor;
+      final oldRepeated = _photosRepeated;
       final page = await repo.likedPhotos(uid: widget.uid, force: true);
       if (!mounted) return;
+      final merged = hadCache
+          ? mergeHeadPhotos(fresh: page.photos, cached: existing)
+          : (photos: page.photos, overlapped: false);
       setState(() {
         _photos
           ..clear()
-          ..addAll(page.photos);
-        _photosCursor = page.nextCursor;
-        _photosRepeated = page.repeated;
-        _photosTotal = page.total;
+          ..addAll(merged.photos);
+        _photosCursor = hadCache ? oldCursor : page.nextCursor;
+        _photosRepeated = hadCache ? oldRepeated : page.repeated;
+        if (page.total > 0) _photosTotal = page.total;
         _photosError = null;
         _photosLoading = false;
       });
+      _saveTabCache(LikesTab.photo);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -350,6 +546,7 @@ class _LikesPageState extends State<LikesPage> {
         if (page.total > 0) _photosTotal = page.total;
         _photosLoadingMore = false;
       });
+      _saveTabCache(LikesTab.photo);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -450,19 +647,19 @@ class _LikesPageState extends State<LikesPage> {
         if (video.url.isNotEmpty) video,
     ];
     if (playable.isNotEmpty) {
-      openVideos(context, playable);
+      openVideos(context, playable, status: status);
     } else {
       openStatus(context, status);
     }
   }
 
-  void _openPhoto(int index) {
-    if (index < 0 || index >= _photos.length) return;
+  void _openPhoto(List<LikedPhoto> list, int index) {
+    if (index < 0 || index >= list.length) return;
     final pics = <Pic>[
-      for (var i = 0; i < _photos.length; i++)
-        _photos[i].toPic(heroTag: 'liked-photo:${_photos[i].pid}:$i'),
+      for (var i = 0; i < list.length; i++)
+        list[i].toPic(heroTag: 'liked-photo:${list[i].pid}:$i'),
     ];
-    final hasAnyStatus = _photos.any(
+    final hasAnyStatus = list.any(
       (photo) => photo.mid.isNotEmpty || photo.status != null,
     );
     openImages(
@@ -471,33 +668,84 @@ class _LikesPageState extends State<LikesPage> {
       index: index,
       sourceCornerRadius: 3,
       statusIds: hasAnyStatus
-          ? [for (final photo in _photos) photo.mid]
+          ? [for (final photo in list) photo.mid]
           : const <String>[],
       statuses: hasAnyStatus
-          ? [for (final photo in _photos) photo.status]
+          ? [for (final photo in list) photo.status]
           : const <Status?>[],
+      initialLiked: widget.isSelf,
     );
   }
 
-  void _longPressPhoto(int index) {
-    if (index < 0 || index >= _photos.length) return;
+  void _longPressPhoto(List<LikedPhoto> list, int index) {
+    if (index < 0 || index >= list.length) return;
     showImageActions(
       context,
-      pics: [for (final photo in _photos) photo.toPic()],
+      pics: [for (final photo in list) photo.toPic()],
       index: index,
     );
   }
 
   // ---- 构建 ----
 
+  List<Status> get _filteredStatuses => _query.trim().isEmpty
+      ? _statuses
+      : [
+          for (final status in _statuses)
+            if (matchesLibraryStatus(status, _query)) status,
+        ];
+
+  List<Status> get _filteredVideos => _query.trim().isEmpty
+      ? _videos
+      : [
+          for (final status in _videos)
+            if (matchesLibraryStatus(status, _query)) status,
+        ];
+
+  List<LikedPhoto> get _filteredPhotos => _query.trim().isEmpty
+      ? _photos
+      : [
+          for (final photo in _photos)
+            if (matchesLibraryPhoto(photo, _query)) photo,
+        ];
+
   @override
   Widget build(BuildContext context) {
     final loggedIn = context.watch<Repo>().hasSession();
     final blocked = _viewingSelf && !loggedIn;
+    final visibleStatuses = _filteredStatuses;
+    final visibleVideos = _filteredVideos;
+    final visiblePhotos = _filteredPhotos;
+    final (cachedCount, matchCount, tabHasMore) = switch (_tab) {
+      LikesTab.weibo => (
+        _statuses.length,
+        visibleStatuses.length,
+        _statusesCursor != null && _statusesCursor!.isNotEmpty,
+      ),
+      LikesTab.video => (
+        _videos.length,
+        visibleVideos.length,
+        _videosCursor != null && _videosCursor!.isNotEmpty,
+      ),
+      LikesTab.photo => (
+        _photos.length,
+        visiblePhotos.length,
+        _photosCursor != null && _photosCursor!.isNotEmpty,
+      ),
+    };
     return HoboPage(
       title: _title,
       leading: const HoboBackButton(),
       actions: [
+        if (!blocked)
+          IconButton(
+            onPressed: _toggleSearch,
+            tooltip: _searchOpen ? '收起搜索' : '搜索',
+            icon: GlyphIcon(
+              _searchOpen ? Glyphs.close : Glyphs.search,
+              size: 21,
+            ),
+          ),
         if (!blocked && _tab == LikesTab.video)
           IconButton(
             onPressed: () => setState(() => _videoGrid = !_videoGrid),
@@ -537,13 +785,30 @@ class _LikesPageState extends State<LikesPage> {
                     ],
                   ),
                 ),
+                if (_searchOpen)
+                  LibrarySearchBar(
+                    controller: _searchController,
+                    query: _query,
+                    onQueryChanged: (value) => setState(() => _query = value),
+                    cachedCount: cachedCount,
+                    matchCount: matchCount,
+                    hasMore: tabHasMore,
+                    syncing: _syncingTab == _tab,
+                    onStartSync: () => unawaited(_startSyncAll(_tab)),
+                    onStopSync: _stopSync,
+                    hintText: switch (_tab) {
+                      LikesTab.weibo => '搜索赞过的微博（发布人 / 博文）',
+                      LikesTab.video => '搜索赞过的视频（发布人 / 博文）',
+                      LikesTab.photo => '搜索赞过的图片（发布人 / 博文）',
+                    },
+                  ),
                 Expanded(
                   child: IndexedStack(
                     index: _tab.index,
                     children: [
-                      _buildStatusesTab(context),
-                      _buildVideosTab(context),
-                      _buildPhotosTab(context),
+                      _buildStatusesTab(context, visibleStatuses),
+                      _buildVideosTab(context, visibleVideos),
+                      _buildPhotosTab(context, visiblePhotos),
                     ],
                   ),
                 ),
@@ -552,7 +817,29 @@ class _LikesPageState extends State<LikesPage> {
     );
   }
 
-  Widget _buildStatusesTab(BuildContext context) {
+  Widget _buildSearchEmpty(BuildContext context, LikesTab tab, bool hasMore) {
+    return HoboEmpty(
+      title: '没有找到匹配「${_query.trim()}」的记录',
+      message: hasMore
+          ? '目前仅在已缓存的记录里搜索，点击下方可继续同步更早的点赞记录'
+          : '已在全部已同步记录中检索，换个关键词试试',
+      icon: Glyphs.search,
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hasMore && _syncingTab != tab)
+            FilledButton(
+              onPressed: () => unawaited(_startSyncAll(tab)),
+              child: const Text('同步更早记录'),
+            ),
+          if (hasMore && _syncingTab != tab) const SizedBox(width: 8),
+          TextButton(onPressed: _clearSearch, child: const Text('清空搜索')),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusesTab(BuildContext context, List<Status> visible) {
     if (_statuses.isEmpty) {
       if (_statusesLoading) {
         return const HoboLoading(label: '正在加载赞过的微博…');
@@ -565,6 +852,13 @@ class _LikesPageState extends State<LikesPage> {
             ? '在微博里点过赞的动态会出现在这里'
             : '$_statusesError\n下拉或点右上角刷新重试',
         icon: HoboGlyphs.like,
+      );
+    }
+    if (visible.isEmpty && _query.trim().isNotEmpty) {
+      return _buildSearchEmpty(
+        context,
+        LikesTab.weibo,
+        _statusesCursor != null && _statusesCursor!.isNotEmpty,
       );
     }
     return HoboRefresh(
@@ -595,10 +889,10 @@ class _LikesPageState extends State<LikesPage> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               sliver: SliverList.separated(
-                itemCount: _statuses.length,
+                itemCount: visible.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) =>
-                    _buildStatusCard(_statuses[index]),
+                    _buildStatusCard(visible[index]),
               ),
             ),
             SliverToBoxAdapter(
@@ -619,7 +913,7 @@ class _LikesPageState extends State<LikesPage> {
     );
   }
 
-  Widget _buildVideosTab(BuildContext context) {
+  Widget _buildVideosTab(BuildContext context, List<Status> visible) {
     if (_videos.isEmpty) {
       if (_videosLoading) {
         return const HoboLoading(label: '正在加载赞过的视频…');
@@ -636,6 +930,13 @@ class _LikesPageState extends State<LikesPage> {
                   ? '对方在隐私设置中关闭了点赞展示'
                   : '在微博里点过赞的视频会出现在这里'),
         icon: HoboGlyphs.play,
+      );
+    }
+    if (visible.isEmpty && _query.trim().isNotEmpty) {
+      return _buildSearchEmpty(
+        context,
+        LikesTab.video,
+        _videosCursor != null && _videosCursor!.isNotEmpty,
       );
     }
     return HoboRefresh(
@@ -665,7 +966,7 @@ class _LikesPageState extends State<LikesPage> {
               ),
             if (_videoGrid)
               _LikedVideoGrid(
-                statuses: _videos,
+                statuses: visible,
                 onPlay: _openVideoStatus,
                 onOpenDetail: (status) => openStatus(context, status),
                 onLongPress: (status) => showStatusActions(context, status),
@@ -674,10 +975,10 @@ class _LikesPageState extends State<LikesPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                 sliver: SliverList.separated(
-                  itemCount: _videos.length,
+                  itemCount: visible.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) =>
-                      _buildStatusCard(_videos[index]),
+                      _buildStatusCard(visible[index]),
                 ),
               ),
             SliverToBoxAdapter(
@@ -698,7 +999,7 @@ class _LikesPageState extends State<LikesPage> {
     );
   }
 
-  Widget _buildPhotosTab(BuildContext context) {
+  Widget _buildPhotosTab(BuildContext context, List<LikedPhoto> visible) {
     if (_photos.isEmpty) {
       if (_photosLoading) {
         return const HoboLoading(label: '正在加载赞过的图片…');
@@ -711,6 +1012,13 @@ class _LikesPageState extends State<LikesPage> {
             ? '点过赞的微博图片会集中展示在这里'
             : '$_photosError\n下拉或点右上角刷新重试',
         icon: HoboGlyphs.image,
+      );
+    }
+    if (visible.isEmpty && _query.trim().isNotEmpty) {
+      return _buildSearchEmpty(
+        context,
+        LikesTab.photo,
+        _photosCursor != null && _photosCursor!.isNotEmpty,
       );
     }
     return HoboRefresh(
@@ -738,7 +1046,7 @@ class _LikesPageState extends State<LikesPage> {
                       : _refreshPhotos,
                 ),
               ),
-            if (_photosTotal > 0)
+            if (_photosTotal > 0 && _query.trim().isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
@@ -751,9 +1059,9 @@ class _LikesPageState extends State<LikesPage> {
                 ),
               ),
             _LikedPhotoGrid(
-              photos: _photos,
-              onOpen: _openPhoto,
-              onLongPress: _longPressPhoto,
+              photos: visible,
+              onOpen: (index) => _openPhoto(visible, index),
+              onLongPress: (index) => _longPressPhoto(visible, index),
             ),
             SliverToBoxAdapter(
               child: _listFooter(

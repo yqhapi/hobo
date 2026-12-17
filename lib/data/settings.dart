@@ -323,11 +323,7 @@ class Settings extends ChangeNotifier {
   VideoSpeed _videoSpeed = VideoSpeed.normal;
   AppIconShape _iconShape = AppIconShape.rounded;
   Set<HotBoard> _hotBoards = HotBoard.values.toSet();
-  int _updateCheckedAt = 0;
-  String _skippedUpdate = '';
-  bool _autoCheckUpdate = true;
-  String _updateEtag = '';
-  String _updateCache = '';
+  bool _refreshFollowOnLaunch = false;
 
   void _load() {
     final rawHistory = _prefs.getString('search_history');
@@ -393,11 +389,7 @@ class Settings extends ChangeNotifier {
     _videoSpeed = VideoSpeed.fromRate(_prefs.getDouble('video_speed'));
     _iconShape = AppIconShape.fromKey(_prefs.getString('icon_shape'));
     _hotBoards = parseHotBoards(_prefs.getString('hot_boards'));
-    _updateCheckedAt = _prefs.getInt('update_checked_at') ?? 0;
-    _skippedUpdate = _prefs.getString('skipped_update') ?? '';
-    _autoCheckUpdate = _prefs.getBool('auto_check_update') ?? true;
-    _updateEtag = _prefs.getString('update_etag') ?? '';
-    _updateCache = _prefs.getString('update_cache') ?? '';
+    _refreshFollowOnLaunch = _prefs.getBool('refresh_follow_on_launch') ?? false;
   }
 
   List<String> get searchHistory => List.unmodifiable(_searchHistory);
@@ -451,11 +443,7 @@ class Settings extends ChangeNotifier {
   VideoSpeed get videoSpeed => _videoSpeed;
   AppIconShape get iconShape => _iconShape;
   Set<HotBoard> get hotBoards => _hotBoards;
-  int get updateCheckedAt => _updateCheckedAt;
-  String get skippedUpdate => _skippedUpdate;
-  bool get autoCheckUpdate => _autoCheckUpdate;
-  String get updateEtag => _updateEtag;
-  String get updateCache => _updateCache;
+  bool get refreshFollowOnLaunch => _refreshFollowOnLaunch;
 
   void applyMainTab(int value) {
     _mainTab = value;
@@ -714,29 +702,11 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
-  void applyUpdateCheckedAt(int value) {
-    _updateCheckedAt = value;
-    _prefs.setInt('update_checked_at', value);
-  }
-
-  void applySkippedUpdate(String value) {
-    _skippedUpdate = value;
-    _prefs.setString('skipped_update', value);
+  void applyRefreshFollowOnLaunch(bool value) {
+    if (_refreshFollowOnLaunch == value) return;
+    _refreshFollowOnLaunch = value;
+    _prefs.setBool('refresh_follow_on_launch', value);
     notifyListeners();
-  }
-
-  void applyAutoCheckUpdate(bool value) {
-    _autoCheckUpdate = value;
-    _prefs.setBool('auto_check_update', value);
-    notifyListeners();
-  }
-
-  void applyUpdateCache(String etag, String body) {
-    _updateEtag = etag;
-    _updateCache = body;
-    _prefs
-      ..setString('update_etag', etag)
-      ..setString('update_cache', body);
   }
 
   void applyDarkMode(int value) {

@@ -204,9 +204,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('保存全部 (3)'), findsOneWidget);
+      // 不再在右下角显示重复的「保存全部」浮钮，统一收进顶栏更多菜单。
+      expect(find.textContaining('保存全部'), findsNothing);
 
-      await tester.tap(find.text('保存全部 (3)'));
+      await tester.tap(find.byTooltip('更多选项'));
+      await tester.pumpAndSettle();
+      expect(find.text('一键保存所有图片（3 张）'), findsOneWidget);
+
+      await tester.tap(find.text('一键保存所有图片（3 张）'));
       await tester.pump();
       expect(find.text('保存中 1/3'), findsOneWidget);
 
@@ -216,13 +221,8 @@ void main() {
 
       step3.complete();
       await tester.pumpAndSettle();
-      expect(find.text('保存全部 (3)'), findsOneWidget);
+      expect(find.text('1 / 3'), findsOneWidget);
       expect(find.text('已保存 3 张图片到相册'), findsOneWidget);
-
-      // 顶栏更多按钮里同样提供「一键保存所有图片（3 张）」。
-      await tester.tap(find.byTooltip('更多选项'));
-      await tester.pumpAndSettle();
-      expect(find.text('一键保存所有图片（3 张）'), findsOneWidget);
     });
 
     testWidgets('图片长按菜单与微博更多菜单均提供一键保存所有图片及查看编辑历史', (

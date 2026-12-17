@@ -47,4 +47,19 @@ void main() {
     expect(settings.commentSpacing, 1);
     expect(Settings(prefs).commentSpacing, 1);
   });
+
+  test('启动时刷新关注开关默认关闭，开启后落盘并可冷启动读回', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = Settings(prefs);
+    expect(settings.refreshFollowOnLaunch, isFalse);
+
+    settings.applyRefreshFollowOnLaunch(true);
+    expect(settings.refreshFollowOnLaunch, isTrue);
+    expect(prefs.getBool('refresh_follow_on_launch'), isTrue);
+    expect(Settings(prefs).refreshFollowOnLaunch, isTrue);
+
+    settings.applyRefreshFollowOnLaunch(false);
+    expect(Settings(prefs).refreshFollowOnLaunch, isFalse);
+  });
 }

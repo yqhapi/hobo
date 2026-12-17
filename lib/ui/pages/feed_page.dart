@@ -60,6 +60,7 @@ class _FeedPageState extends State<FeedPage>
   bool _restoring = false;
   bool _scrollingToTop = false;
   int _scrollToTopEpoch = 0;
+  bool _launchFollowRefreshed = false;
   String _displayedTabKey = '';
   String? _nearbySignature;
   double _scrollAccum = 0;
@@ -310,6 +311,11 @@ class _FeedPageState extends State<FeedPage>
     final key = selection.key;
     return _controllers.putIfAbsent(key, () {
       final controller = _createController(selection);
+      final shouldRefreshFollow =
+          selection.item == FeedTabItem.follow &&
+          (_settings?.refreshFollowOnLaunch ?? false) &&
+          (_repo?.hasSession() ?? false) &&
+          !_launchFollowRefreshed;
       // 上次落盘的列表先原样铺回来（不联网），所以停在哪条、那条前面的内容都还在。
       final snapshot = _store?.feedSnapshot(_owner(), key);
       if (snapshot != null) {
@@ -319,10 +325,34 @@ class _FeedPageState extends State<FeedPage>
           page: snapshot.page,
           atEnd: snapshot.atEnd,
         );
-        _snapshotAnchors[key] = (id: snapshot.anchorId, offset: snapshot.offset);
+        if (shouldRefreshFollow) {
+          // 开启「启动时刷新关注」时跳过旧锚点定位，直接在顶部刷新最新微博。
+          _restoredKeys.add(key);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_refreshFollowOnLaunch());
+          });
+        } else {
+          _snapshotAnchors[key] = (id: snapshot.anchorId, offset: snapshot.offset);
+        }
+      } else if (shouldRefreshFollow) {
+        _launchFollowRefreshed = true;
       }
       return controller;
     });
+  }
+
+  /// 开启「启动时刷新关注」后，在每次打开 App 时自动拉取「关注」页最新微博。
+  Future<void> _refreshFollowOnLaunch() async {
+    if (_launchFollowRefreshed || !mounted) return;
+    _launchFollowRefreshed = true;
+    final key = FeedTabItem.follow.key;
+    final controller = _controllers[key];
+    if (controller == null) return;
+    await controller.refresh();
+    if (!mounted || controller.error != null) return;
+    _clearLastReadMarker(key);
+    _snapshotSignatures.remove(key);
+    _saveTab(key);
   }
 
   FeedController _createController(FeedTabSelection selection) {

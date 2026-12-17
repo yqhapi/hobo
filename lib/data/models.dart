@@ -390,6 +390,9 @@ class Pic {
     this.height = 0,
     this.live = '',
     this.heroTag = '',
+    this.pid = '',
+    this.objectId = '',
+    this.statusId = '',
   });
 
   final String thumb;
@@ -403,7 +406,33 @@ class Pic {
   /// 可选的上下文 Hero tag，确保同一张图出现在多张卡片、转发块、评论或相册时互不冲突。
   final String heroTag;
 
+  /// 微博图片 ID（如 `006EPQr0ly1ik0pctfwnoj33b04eokjr`）。
+  final String pid;
+
+  /// 单图对象 ID（如 `1042018:...`），用于 `weibo.com/ajax/statuses/updateLike` 单张图片点赞。
+  final String objectId;
+
+  /// 所属微博 ID（移动端接口不直接下发 `object_id` 时，用它补拉桌面端详情获取）。
+  final String statusId;
+
   bool get isLive => live.isNotEmpty;
+
+  /// 有效图片 ID：优先接口字段 [pid]，缺失时从图片 URL 文件名提取。
+  String get effectivePid {
+    final direct = pid.trim();
+    if (direct.isNotEmpty) return direct;
+    for (final candidate in [large, thumb]) {
+      final trimmed = candidate.trim();
+      if (trimmed.isEmpty) continue;
+      final clean = trimmed.split('?').first;
+      final slash = clean.lastIndexOf('/');
+      final file = slash >= 0 ? clean.substring(slash + 1) : clean;
+      final dot = file.lastIndexOf('.');
+      final base = dot > 0 ? file.substring(0, dot) : file;
+      if (base.isNotEmpty && !base.startsWith('&')) return base;
+    }
+    return '';
+  }
 
   Pic withHeroTag(String tag) => Pic(
     thumb: thumb,
@@ -412,7 +441,24 @@ class Pic {
     height: height,
     live: live,
     heroTag: tag,
+    pid: pid,
+    objectId: objectId,
+    statusId: statusId,
   );
+
+  Pic withStatusId(String id) => statusId.isNotEmpty || id.isEmpty
+      ? this
+      : Pic(
+          thumb: thumb,
+          large: large,
+          width: width,
+          height: height,
+          live: live,
+          heroTag: heroTag,
+          pid: pid,
+          objectId: objectId,
+          statusId: id,
+        );
 }
 
 /// 实况视频地址：m.weibo.cn 放在 videoSrc，weibo.com 的 pic_infos 放在 video。
@@ -464,7 +510,7 @@ String livePlayUrl(String raw) {
 /// 去重按**图片文件名**而不是完整 URL：同一张图会以不同尺寸目录
 /// （`mw2000` / `large` / `orj360`）和不同 CDN 域名（`wx1` / `wx2` / `wx3` / `ss1`）
 /// 各给一次，按 URL 比会把同一张图当成两张，界面上就重复了。
-List<Pic> picsOf(Map<String, dynamic> o) {
+List<Pic> picsOf(Map<String, dynamic> o, {String statusId = ''}) {
   final out = <Pic>[];
   final seen = <String>{};
 
@@ -480,11 +526,11 @@ List<Pic> picsOf(Map<String, dynamic> o) {
     for (final item in arr) {
       final map = jObj(item);
       if (map == null || _isPlaceholderPic(map)) continue;
-      add(_picOf(map));
+      add(_picOf(map, statusId: statusId));
     }
   }
 
-  add(_picOf(o.obj('pic')));
+  add(_picOf(o.obj('pic'), statusId: statusId));
 
   final ids = o.arr('pic_ids');
   if (ids != null) {
@@ -492,7 +538,7 @@ List<Pic> picsOf(Map<String, dynamic> o) {
     for (final item in ids) {
       final id = jStr(item);
       if (id.isEmpty) continue;
-      final parsed = _picOf(infos?.obj(id));
+      final parsed = _picOf(infos?.obj(id), statusId: statusId, fallbackPid: id);
       if (parsed != null) {
         add(parsed);
       } else {
@@ -500,6 +546,8 @@ List<Pic> picsOf(Map<String, dynamic> o) {
           Pic(
             thumb: 'https://wx1.sinaimg.cn/orj360/$id.jpg',
             large: 'https://wx1.sinaimg.cn/large/$id.jpg',
+            pid: id,
+            statusId: statusId,
           ),
         );
       }
@@ -533,7 +581,11 @@ bool _isPlaceholderPic(Map<String, dynamic> p) {
   return !name.contains('.') || name.startsWith('&');
 }
 
-Pic? _picOf(Map<String, dynamic>? p) {
+Pic? _picOf(
+  Map<String, dynamic>? p, {
+  String statusId = '',
+  String fallbackPid = '',
+}) {
   if (p == null) return null;
   final large = p.obj('large') ?? p.obj('largest') ?? p.obj('original');
   final thumbObj = p.obj('bmiddle') ?? p.obj('thumbnail');
@@ -550,6 +602,9 @@ Pic? _picOf(Map<String, dynamic>? p) {
     width: geo?.intOf('width') ?? large?.intOf('width') ?? p.intOf('width'),
     height: geo?.intOf('height') ?? large?.intOf('height') ?? p.intOf('height'),
     live: liveVideoUrl(p),
+    pid: firstNonEmpty([p.str('pic_id'), p.str('pid'), fallbackPid]).trim(),
+    objectId: p.str('object_id').trim(),
+    statusId: statusId,
   );
 }
 
@@ -1094,7 +1149,7 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
   if (o == null) return null;
   final id = firstNonEmpty([o.str('idstr'), o.str('id')]);
   if (id.isEmpty) return null;
-  final pics = picsOf(o);
+  final pics = picsOf(o, statusId: id);
   final page = o.obj('page_info');
 
   final pageVideo = _pageVideo(
@@ -1354,7 +1409,7 @@ List<StatusMedia>? _mixMediaItems(Map<String, dynamic> o, String id) {
         continue;
       }
     }
-    final pic = _picOf(data);
+    final pic = _picOf(data, statusId: id, fallbackPid: item.str('id'));
     if (pic != null) out.add(StatusMedia.pic(pic));
   }
   return out.isEmpty ? null : out;
@@ -1447,7 +1502,7 @@ List<StatusMedia> _buildMedia({
         addVideo(inline);
         continue;
       }
-      final pic = _picOf(item);
+      final pic = _picOf(item, statusId: id);
       if (pic != null) addPic(pic);
     }
   }
@@ -1539,6 +1594,9 @@ List<StatusMedia>? _mediaFromCache(Map<String, dynamic> o) {
           height: item.intOf('height'),
           live: item.str('live'),
           heroTag: item.str('hero'),
+          pid: item.str('pid'),
+          objectId: item.str('object_id'),
+          statusId: firstNonEmpty([item.str('status_id'), o.str('id')]),
         ),
       ),
     );
@@ -1579,6 +1637,9 @@ Map<String, dynamic> _mediaToJson(StatusMedia item) {
     'height': pic.height,
     if (pic.live.isNotEmpty) 'live': pic.live,
     if (pic.heroTag.isNotEmpty) 'hero': pic.heroTag,
+    if (pic.pid.isNotEmpty) 'pid': pic.pid,
+    if (pic.objectId.isNotEmpty) 'object_id': pic.objectId,
+    if (pic.statusId.isNotEmpty) 'status_id': pic.statusId,
   };
 }
 
@@ -2214,7 +2275,7 @@ class AlbumPhoto {
 
   String _imageUrl(String size) => 'https://wx1.sinaimg.cn/$size/$pid.jpg';
 
-  Pic toPic() => Pic(thumb: thumb, large: large);
+  Pic toPic() => Pic(thumb: thumb, large: large, pid: pid, statusId: mid);
 
   static AlbumPhoto? from(Map<String, dynamic>? o) {
     if (o == null) return null;

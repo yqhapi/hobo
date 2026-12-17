@@ -83,6 +83,7 @@ void openImages(
   Status? status,
   List<String> statusIds = const [],
   List<Status?> statuses = const [],
+  bool initialLiked = false,
 }) {
   if (pics.isEmpty) return;
   // 有正文就给看图页底部的简略框：整组图同属一条微博时用 [status]，
@@ -106,6 +107,7 @@ void openImages(
       status: status,
       statusIds: ids,
       statuses: statuses,
+      initialLiked: initialLiked,
       onOpenStatus: !hasTarget
           ? null
           : (at) {
@@ -127,8 +129,8 @@ void openImages(
   );
 }
 
-void openVideo(BuildContext context, VideoInfo video) {
-  openVideos(context, [video]);
+void openVideo(BuildContext context, VideoInfo video, {Status? status}) {
+  openVideos(context, [video], status: status);
 }
 
 /// 打开播放页并带上整条微博的视频序列：多视频微博从这里左右切、
@@ -137,6 +139,7 @@ void openVideos(
   BuildContext context,
   List<VideoInfo> videos, {
   int index = 0,
+  Status? status,
 }) {
   if (videos.isEmpty) return;
   final picked = videos[index.clamp(0, videos.length - 1)];
@@ -148,7 +151,11 @@ void openVideos(
   final start = playable.indexOf(picked);
   pushPage(
     context,
-    VideoPage(videos: playable, initialIndex: start < 0 ? 0 : start),
+    VideoPage(
+      videos: playable,
+      initialIndex: start < 0 ? 0 : start,
+      status: status,
+    ),
     // 播放页是全屏黑底、还会强制横屏，不进限宽内容列。
     capped: false,
   );

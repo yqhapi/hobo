@@ -69,6 +69,7 @@ class LikedPhoto {
     required this.large,
     this.live = '',
     this.mid = '',
+    this.objectId = '',
     this.status,
   });
 
@@ -84,6 +85,9 @@ class LikedPhoto {
   /// 此时为空串，仅看图与保存；有值时看图页支持跳转原微博。
   final String mid;
 
+  /// 单图对象 id（如 `1042018:...`），用于直接取消/重新点赞这张单图。
+  final String objectId;
+
   /// 从赞过的微博流兜底抽取时可直接带上原微博快照。
   final Status? status;
 
@@ -94,7 +98,38 @@ class LikedPhoto {
     large: large,
     live: live,
     heroTag: heroTag ?? '',
+    pid: pid,
+    objectId: objectId,
+    statusId: mid,
   );
+
+  Map<String, dynamic> toCacheJson() => {
+    'pid': pid,
+    'thumb': thumb,
+    'large': large,
+    if (live.isNotEmpty) 'live': live,
+    if (mid.isNotEmpty) 'mid': mid,
+    if (objectId.isNotEmpty) 'object_id': objectId,
+    if (status != null) 'status': status!.toJson(),
+  };
+
+  static LikedPhoto? fromCacheJson(Map<String, dynamic>? o) {
+    if (o == null) return null;
+    final pid = o.str('pid').trim();
+    if (pid.isEmpty) return null;
+    final thumb = o.str('thumb').trim();
+    final large = o.str('large').trim();
+    if (thumb.isEmpty && large.isEmpty) return null;
+    return LikedPhoto(
+      pid: pid,
+      thumb: thumb.isNotEmpty ? thumb : large,
+      large: large.isNotEmpty ? large : thumb,
+      live: o.str('live').trim(),
+      mid: o.str('mid').trim(),
+      objectId: o.str('object_id').trim(),
+      status: Status.from(o.obj('status')),
+    );
+  }
 }
 
 /// 一页「赞过的图片」的解析结果。
@@ -466,6 +501,7 @@ List<LikedPhoto> extractLikedPhotosFromStatuses(
           large: _httpsUrl(pic.large),
           live: pic.live,
           mid: status.id,
+          objectId: pic.objectId,
           status: status,
         ),
       );
@@ -531,6 +567,7 @@ LikedPhoto? _parseLikedPhoto(Map<String, dynamic> o) {
     large: large,
     live: live,
     mid: mid,
+    objectId: o.str('object_id').trim(),
     status: status,
   );
 }

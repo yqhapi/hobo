@@ -6,20 +6,20 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/library_search.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
-import '../../data/update.dart';
 import '../routes.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/image_actions.dart';
+import '../widgets/library_search_bar.dart';
 import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/status_card.dart';
-import '../widgets/update_dialog.dart';
 
 /// 收藏夹：登录态下读微博收藏夹（网页版 / 官方客户端收藏过的都在），
 /// 纯本地模式退回本机那份星标。
@@ -49,12 +49,87 @@ class _FavoritesPageState extends State<FavoritesPage> {
   /// [ _error ] 是刷新第一页失败（此时底下那份是本机镜像）还是翻某一页失败
   /// （此时底下那份是已经拉到的在线收藏）。两种说法不能混。
   bool _refreshFailed = false;
+  bool _hasOnlineCache = false;
+
+  // ---- 搜索与全量同步 ----
+  final TextEditingController _searchController = TextEditingController();
+  bool _searchOpen = false;
+  String _query = '';
+  LibraryMediaFilter _mediaFilter = LibraryMediaFilter.all;
+  bool _syncingAll = false;
+  bool _cancelSync = false;
+
+  String get _cacheOwner => context.read<Repo>().session?.uid ?? '';
 
   @override
   void initState() {
     super.initState();
-    _loadLocal();
+    _loadInitial();
     unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    _cancelSync = true;
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchController.clear();
+        _query = '';
+        _mediaFilter = LibraryMediaFilter.all;
+      }
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _mediaFilter = LibraryMediaFilter.all;
+    });
+  }
+
+  /// 优先从本机在线收藏缓存秒开（支持离线/瞬时全量搜索），没有时退回本机星标。
+  void _loadInitial() {
+    final repo = context.read<Repo>();
+    final store = context.read<Store>();
+    final owner = repo.session?.uid ?? '';
+    if (repo.session?.loggedIn == true && owner.isNotEmpty) {
+      final cached = store.libraryStatusCache(owner, 'online_favorites');
+      if (cached != null && cached.items.isNotEmpty) {
+        setState(() {
+          _online = true;
+          _hasOnlineCache = true;
+          _items = cached.items;
+          _cursor = cached.nextCursor;
+          _repeated = cached.repeated;
+          _skipped = cached.skipped;
+        });
+        return;
+      }
+    }
+    _loadLocal();
+  }
+
+  void _saveOnlineCache() {
+    if (!_online || !mounted) return;
+    final owner = _cacheOwner;
+    if (owner.isEmpty) return;
+    context.read<Store>().saveLibraryStatusCache(
+      owner,
+      'online_favorites',
+      LibraryStatusCache(
+        items: _items,
+        nextCursor: _cursor,
+        repeated: _repeated,
+        skipped: _skipped,
+      ),
+    );
   }
 
   /// 本机星标先铺一屏，联网那条回来了再换掉；纯本地模式到这里就结束。
@@ -68,6 +143,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
     if (!online) {
       setState(() {
         _online = false;
+        _hasOnlineCache = false;
         _error = null;
         _loading = false;
       });
@@ -80,16 +156,26 @@ class _FavoritesPageState extends State<FavoritesPage> {
       _error = null;
     });
     try {
+      final hadOnlineCache = _hasOnlineCache && _items.isNotEmpty;
+      final existing = List<Status>.from(_items);
+      final oldCursor = _cursor;
+      final oldRepeated = _repeated;
+      final oldSkipped = _skipped;
       final page = await repo.onlineFavorites(force: true);
       if (!mounted) return;
+      final merged = hadOnlineCache
+          ? mergeHeadStatuses(fresh: page.items, cached: existing)
+          : (items: page.items, overlapped: false);
       setState(() {
-        _items = page.items;
-        _cursor = page.nextCursor;
-        _repeated = page.repeated;
-        _skipped = page.skipped;
+        _items = merged.items;
+        _hasOnlineCache = true;
+        _cursor = hadOnlineCache ? oldCursor : page.nextCursor;
+        _repeated = hadOnlineCache ? oldRepeated : page.repeated;
+        _skipped = hadOnlineCache ? oldSkipped : page.skipped;
         _refreshFailed = false;
         _loading = false;
       });
+      _saveOnlineCache();
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -123,6 +209,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
         _refreshFailed = false;
         _loading = false;
       });
+      _saveOnlineCache();
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -133,12 +220,61 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
   }
 
+  Future<void> _startSyncAll() async {
+    if (_syncingAll || !_online) return;
+    setState(() {
+      _syncingAll = true;
+      _cancelSync = false;
+    });
+    try {
+      while (mounted && !_cancelSync) {
+        final cursor = _cursor;
+        if (cursor == null || cursor.isEmpty) break;
+        await _loadMore();
+        if (_error != null || !mounted || _cancelSync) break;
+        if (_cursor == null || _cursor!.isEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 420));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _syncingAll = false;
+          _cancelSync = false;
+        });
+      }
+    }
+  }
+
+  void _stopSync() {
+    _cancelSync = true;
+  }
+
+  List<Status> get _filteredItems {
+    final hasQuery = _query.trim().isNotEmpty;
+    if (!hasQuery && _mediaFilter == LibraryMediaFilter.all) return _items;
+    return [
+      for (final status in _items)
+        if (matchesMediaFilter(status, _mediaFilter) &&
+            matchesLibraryStatus(status, _query))
+          status,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return HoboPage(
       title: '收藏',
       leading: const HoboBackButton(),
       actions: [
+        if (_items.isNotEmpty)
+          IconButton(
+            onPressed: _toggleSearch,
+            tooltip: _searchOpen ? '收起搜索' : '搜索',
+            icon: GlyphIcon(
+              _searchOpen ? Glyphs.close : Glyphs.search,
+              size: 21,
+            ),
+          ),
         if (_online)
           HoboBarAction(
             label: '刷新',
@@ -160,44 +296,99 @@ class _FavoritesPageState extends State<FavoritesPage> {
         icon: HoboGlyphs.star,
       );
     }
+    final visible = _filteredItems;
+    final hasMore = _online && _cursor != null && _cursor!.isNotEmpty;
+    final hasTopHeader = _searchOpen || _error != null;
     return HoboRefresh(
       onRefresh: _refresh,
       topInset: context.appBarInset,
       child: Column(
         children: [
-          if (_error != null) _noticeStrip(context),
-          Expanded(
-            child: ListView.separated(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                _error == null ? pageTopInset(context) : 8,
-                16,
-                pageBottomInset(context),
-              ),
-              itemCount: _items.length + 1,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                if (index >= _items.length) return _footer(context);
-                final status = _items[index];
-                return StatusCard(
-                  status: status,
-                  onOpen: () => openStatus(context, status),
-                  onOpenQuoted: (quoted) => openStatus(context, quoted),
-                  onUser: (user) => openUser(context, user),
-                  onLink: (url) => handleLink(context, url),
-                  onImage: (pics, i) => openImages(context, pics: pics, index: i),
-                  onLongPressImage: (pics, i) =>
-                      showImageActions(context, pics: pics, index: i),
-                  onVideo: (videos, index) =>
-                      openVideos(context, videos, index: index),
-                  onEditHistory: () => openStatusEditHistory(context, status),
-                  onQuotedEditHistory: (quoted) =>
-                      openStatusEditHistory(context, quoted),
-                  onLongPress: () => _remove(status),
-                  onFavorite: () => _remove(status),
-                );
-              },
+          if (_searchOpen) ...[
+            SizedBox(height: pageTopInset(context)),
+            LibrarySearchBar(
+              controller: _searchController,
+              query: _query,
+              onQueryChanged: (value) => setState(() => _query = value),
+              cachedCount: _items.length,
+              matchCount: visible.length,
+              hasMore: hasMore,
+              syncing: _syncingAll,
+              onStartSync: hasMore ? () => unawaited(_startSyncAll()) : null,
+              onStopSync: _stopSync,
+              hintText: '搜索收藏（发布人 / 博文）',
+              mediaFilter: _mediaFilter,
+              onMediaFilterChanged: (f) => setState(() => _mediaFilter = f),
             ),
+          ],
+          if (_error != null) _noticeStrip(context, withTopInset: !_searchOpen),
+          Expanded(
+            child: visible.isEmpty
+                ? HoboEmpty(
+                    title: _query.trim().isNotEmpty
+                        ? '没有找到匹配「${_query.trim()}」的收藏'
+                        : '当前筛选下暂无收藏',
+                    message: hasMore
+                        ? '目前仅在已缓存的 ${_items.length} 条收藏里检索，可点击下方继续同步更早记录'
+                        : '已在全部已同步收藏中检索，换个关键词或筛选条件试试',
+                    icon: Glyphs.search,
+                    action: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasMore && !_syncingAll)
+                          FilledButton(
+                            onPressed: () => unawaited(_startSyncAll()),
+                            child: const Text('同步更早记录'),
+                          ),
+                        if (hasMore && !_syncingAll) const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: _clearSearch,
+                          child: const Text('重置筛选'),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      hasTopHeader ? 4 : pageTopInset(context),
+                      16,
+                      pageBottomInset(context),
+                    ),
+                    itemCount: visible.length + 1,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      if (index >= visible.length) return _footer(context);
+                      final status = visible[index];
+                      return StatusCard(
+                        status: status,
+                        onOpen: () => openStatus(context, status),
+                        onOpenQuoted: (quoted) => openStatus(context, quoted),
+                        onUser: (user) => openUser(context, user),
+                        onLink: (url) => handleLink(context, url),
+                        onImage: (pics, i) => openImages(
+                          context,
+                          pics: pics,
+                          index: i,
+                          status: status,
+                        ),
+                        onLongPressImage: (pics, i) =>
+                            showImageActions(context, pics: pics, index: i),
+                        onVideo: (videos, index) => openVideos(
+                          context,
+                          videos,
+                          index: index,
+                          status: status,
+                        ),
+                        onEditHistory: () =>
+                            openStatusEditHistory(context, status),
+                        onQuotedEditHistory: (quoted) =>
+                            openStatusEditHistory(context, quoted),
+                        onLongPress: () => _remove(status),
+                        onFavorite: () => _remove(status),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -206,10 +397,15 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
   /// 顶部提示条：刷新失败时不能再悄悄退回本机列表——之前正是这样，
   /// 用户看到的是「同步成功但只有最近这些」，实际是这一页根本没拉回来。
-  Widget _noticeStrip(BuildContext context) {
+  Widget _noticeStrip(BuildContext context, {bool withTopInset = true}) {
     final scheme = context.colorScheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 0),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        withTopInset ? pageTopInset(context) : 0,
+        16,
+        6,
+      ),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: ShapeDecoration(
@@ -303,6 +499,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           if (item.id != status.id) item,
       ];
     });
+    _saveOnlineCache();
     showHoboToast(
       context,
       error == null ? '已移出收藏' : '本机已移出，微博收藏没删成：$error',
@@ -553,7 +750,7 @@ class AboutPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '版本 ${Updater.versionLabel}',
+                  '版本 1.19.4（build 33）',
                   style: AppTextStyle.footnote.of(context).copyWith(
                     fontSize: 12,
                     color: context.colorScheme.onSurfaceVariant,
@@ -592,13 +789,6 @@ class AboutPage extends StatelessWidget {
                   );
                   showHoboToast(context, '已复制组件列表');
                 },
-              ),
-              HoboRow(
-                title: '检查更新',
-                subtitle: '前往 GitHub 最新 Release 页面',
-                leading: const GlyphIcon(HoboGlyphs.openExternal, size: 20),
-                showChevron: true,
-                onPressed: () => openReleasePage(context),
               ),
               HoboRow(
                 title: '隐私说明',

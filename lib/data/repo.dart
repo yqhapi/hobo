@@ -410,6 +410,8 @@ class Repo extends ChangeNotifier {
 
   final Map<String, VoteInfo> _voteCache = {};
   final Map<String, String> _statusVoteIdCache = {};
+  final Map<String, Map<String, String>> _photoObjectIdsByStatus = {};
+  final Map<String, bool> _likedPhotos = {};
   final Map<String, String> _uidByNameCache = {};
   final Map<String, int> _likeBusy = {};
 
@@ -561,6 +563,7 @@ class Repo extends ChangeNotifier {
     _followedUsersAt = 0;
     _followedUsersDirty = false;
     _followedSyncPending = null;
+    _likedPhotos.clear();
   }
 
   Future<Config> _configFor(String cookie, {bool force = false}) async {
@@ -696,6 +699,8 @@ class Repo extends ChangeNotifier {
     _followedSyncPending = null;
     _voteCache.clear();
     _statusVoteIdCache.clear();
+    _photoObjectIdsByStatus.clear();
+    _likedPhotos.clear();
     _superTopicCheckInKey = '';
     _checkedInSuperTopics = <String>{};
   }
@@ -2628,6 +2633,175 @@ class Repo extends ChangeNotifier {
     }
   }
 
+  static const _photoLikeCreateUrl = 'https://weibo.com/ajax/statuses/updateLike';
+  static const _photoLikeDestroyUrl = 'https://weibo.com/ajax/statuses/destroyLike';
+
+  /// 当前会话里已记录的单图点赞状态（含从「我的赞 → 图片」加载与本次操作结果）。
+  bool? photoLikeState(Pic pic) {
+    final obj = pic.objectId.trim();
+    if (obj.isNotEmpty && _likedPhotos.containsKey(obj)) {
+      return _likedPhotos[obj];
+    }
+    final pid = pic.effectivePid;
+    if (pid.isNotEmpty && _likedPhotos.containsKey(pid)) {
+      return _likedPhotos[pid];
+    }
+    return null;
+  }
+
+  void _recordPhotoLike(String objectId, String pid, bool liked) {
+    if (objectId.isNotEmpty) _likedPhotos[objectId] = liked;
+    if (pid.isNotEmpty) _likedPhotos[pid] = liked;
+  }
+
+  /// 为单张图片解析微博的 `object_id`（`1042018:...`）。
+  ///
+  /// 桌面端流和「我的赞 → 图片」会直接下发 `object_id`；移动端 `m.weibo.cn` 信息流
+  /// 不带该字段时，按所属微博 id 拉一次桌面端详情并按整条微博缓存，同条多图只请求一次。
+  Future<String> resolvePhotoObjectId(Pic pic, {String statusId = ''}) async {
+    final direct = pic.objectId.trim();
+    if (direct.isNotEmpty) return direct;
+    final sid = statusId.trim().isNotEmpty ? statusId.trim() : pic.statusId.trim();
+    final pid = pic.effectivePid;
+    if (sid.isEmpty || pid.isEmpty) return '';
+    final cached = _photoObjectIdsByStatus[sid]?[pid];
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    var warmed = _desktopXsrf().isNotEmpty;
+    Map<String, dynamic>? root;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final cookieHeader = _desktopCookie();
+      final xsrf = _desktopXsrf();
+      try {
+        final res = await Api.getDesktop(
+          Api.url('https://weibo.com/ajax/statuses/show', {'id': sid}),
+          cookieHeader,
+          referer: 'https://weibo.com/',
+          xsrfToken: xsrf.isEmpty ? null : xsrf,
+        );
+        if (res.intOf('ok', 0) == 1 ||
+            res.obj('pic_infos') != null ||
+            res.obj('mix_media_info') != null) {
+          root = res;
+          break;
+        }
+        if (!warmed) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        break;
+      } on ApiHttpException catch (e) {
+        if (!warmed && (e.code == 400 || e.code == 403)) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        break;
+      } on Object {
+        break;
+      }
+    }
+    if (root == null) return '';
+
+    final map = <String, String>{};
+    void collectFrom(Map<String, dynamic>? source) {
+      if (source == null) return;
+      final pinfos = source.obj('pic_infos');
+      if (pinfos != null) {
+        for (final entry in pinfos.entries) {
+          final info = jObj(entry.value);
+          final oid = info?.str('object_id').trim() ?? '';
+          final key = firstNonEmpty([info?.str('pic_id') ?? '', entry.key]).trim();
+          if (key.isNotEmpty && oid.isNotEmpty) map[key] = oid;
+        }
+      }
+      final items = source.obj('mix_media_info')?.arr('items');
+      if (items != null) {
+        for (final raw in items) {
+          final item = jObj(raw);
+          if (item == null) continue;
+          final data = item.obj('data') ?? item;
+          final oid = data.str('object_id').trim();
+          final key = firstNonEmpty([data.str('pic_id'), item.str('id')]).trim();
+          if (key.isNotEmpty && oid.isNotEmpty) map[key] = oid;
+        }
+      }
+    }
+
+    collectFrom(root);
+    collectFrom(root.obj('retweeted_status'));
+    if (map.isNotEmpty) {
+      _photoObjectIdsByStatus[sid] = map;
+    }
+    return map[pid] ?? '';
+  }
+
+  /// 对单张图片点赞 / 取消点赞（`weibo.com/ajax/statuses/updateLike|destroyLike`，
+  /// `object_type=photo`），点赞结果会直接同步进入官方「我的赞 → 图片」。
+  Future<bool> likePhoto({
+    required String objectId,
+    required bool liked,
+    String pid = '',
+  }) async {
+    final target = objectId.trim();
+    if (target.isEmpty) throw ApiException('该图片暂不支持单图点赞');
+    if (_likeGate.blocked) {
+      throw ApiException('点赞太频繁，稍后再试');
+    }
+    final busyKey = 'photo:$target';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final last = _likeBusy[busyKey];
+    if (last != null && now - last < _likeCooldownMs) {
+      throw ApiException('点得太快了，稍等一下');
+    }
+    _likeBusy[busyKey] = now;
+    try {
+      var warmed = _desktopXsrf().isNotEmpty;
+      if (!warmed) {
+        await _warmDesktopXsrf(_desktopCookie());
+        warmed = true;
+      }
+      while (true) {
+        try {
+          final root = await Api.postDesktopJson(
+            liked ? _photoLikeDestroyUrl : _photoLikeCreateUrl,
+            jsonEncode({'object_id': target, 'object_type': 'photo'}),
+            cookie: _desktopCookie(),
+            xsrfToken: _desktopXsrf(),
+            referer: 'https://weibo.com/',
+          );
+          if (root.intOf('ok', 0) == 1) {
+            _recordPhotoLike(target, pid.trim(), !liked);
+            _likeGate.onAccepted();
+            Api.cache?.clear();
+            return true;
+          }
+          final errno = firstNonEmpty([
+            root.str('errno'),
+            root.str('error_code'),
+          ]);
+          if (errno == '20016') _likeGate.onRejected();
+          throw ApiException(
+            _favoriteError(root, liked ? '取消赞失败' : '点赞失败'),
+            errno,
+          );
+        } on ApiHttpException catch (e) {
+          if (warmed || (e.code != 400 && e.code != 403)) {
+            throw ApiException(
+              _favoriteError(_decodeBody(e.body), liked ? '取消赞失败' : '点赞失败'),
+            );
+          }
+          warmed = true;
+          await _warmDesktopXsrf(_desktopCookie());
+        }
+      }
+    } on Object {
+      _likeBusy.remove(busyKey);
+      rethrow;
+    }
+  }
+
   /// 只动本机那份星标（换机恢复、纯本地模式用）；界面上的收藏按钮走 [toggleFavorite]。
   Future<bool> favorite(String id, {required bool favorited}) async {
     if (favorited) {
@@ -3136,6 +3310,11 @@ class Repo extends ChangeNotifier {
         if (firstPage && parsed.photos.isEmpty) {
           needFallback = true;
         } else {
+          if (targetUid == session?.uid) {
+            for (final photo in parsed.photos) {
+              _recordPhotoLike(photo.objectId, photo.pid, true);
+            }
+          }
           return parsed;
         }
       }
