@@ -2430,6 +2430,190 @@ class Repo extends ChangeNotifier {
   /// 当成空串交给上层，按钮才会显示「没有更多」，而不是再请求一次首页。
   static String _nextCursor(String raw) => raw == '0' ? '' : raw;
 
+  static const _repostTimelineUrl =
+      'https://weibo.com/ajax/statuses/repostTimeline';
+  static const _likeShowUrl = 'https://weibo.com/ajax/statuses/likeShow';
+
+  /// 分页拉取一条微博的转发列表：
+  /// - 登录态优先走桌面端 `weibo.com/ajax/statuses/repostTimeline`；
+  /// - 失败时回退到移动端 `m.weibo.cn/api/statuses/repostTimeline`。
+  Future<RepostPage> statusReposts(
+    String id, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    final safePage = math.max(1, page);
+    final loggedIn = hasSession();
+    if (loggedIn) {
+      try {
+        final desktop = await _desktopStatusReposts(id, page: safePage);
+        if (!desktop.requiresLogin || desktop.items.isNotEmpty) {
+          return desktop;
+        }
+      } on Object {
+        // 桌面接口受阻时平滑回退到移动端接口。
+      }
+    }
+    try {
+      final root = await _get(
+        Api.url('https://m.weibo.cn/api/statuses/repostTimeline', {
+          'id': id,
+          'page': '$safePage',
+        }),
+        cookie(),
+        force: force,
+      );
+      return parseMobileRepostsPage(root, page: safePage);
+    } on Object {
+      if (!loggedIn) return const RepostPage([], requiresLogin: true);
+      rethrow;
+    }
+  }
+
+  Future<RepostPage> _desktopStatusReposts(
+    String id, {
+    required int page,
+  }) async {
+    final target = Api.url(_repostTimelineUrl, {
+      'id': id,
+      'page': '$page',
+      'moduleID': 'feed',
+      'count': '20',
+    });
+    var warmed = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final cookieHeader = _desktopCookie();
+      final token = _desktopXsrf();
+      final xsrf = token.isEmpty ? null : token;
+      try {
+        final root = await Api.getDesktop(
+          target,
+          cookieHeader,
+          xsrfToken: xsrf,
+        );
+        if (root.intOf('ok', 0) == 1) {
+          final parsed = parseDesktopRepostsPage(root, page: page);
+          if (parsed.requiresLogin && !warmed) {
+            warmed = true;
+            await _warmDesktopXsrf(cookieHeader);
+            continue;
+          }
+          return parsed;
+        }
+        if (!warmed) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        throw ApiException(
+          _firstNonEmpty([root.str('msg'), root.str('message'), '转发加载失败']),
+        );
+      } on ApiHttpException catch (e) {
+        if (!warmed && (e.code == 400 || e.code == 403)) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      } on ApiException catch (e) {
+        if (!warmed && e.message == '响应不是 JSON') {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw ApiException('转发加载失败');
+  }
+
+  /// 分页拉取一条微博的点赞人员列表：
+  /// - 优先走桌面端 `weibo.com/ajax/statuses/likeShow`（含完整用户简介、粉丝与微博数）；
+  /// - 失败时回退到移动端 `m.weibo.cn/api/attitudes/show`（含点赞时间与设备来源）。
+  Future<AttitudePage> statusAttitudes(
+    String id, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    final safePage = math.max(1, page);
+    try {
+      return await _desktopStatusAttitudes(id, page: safePage);
+    } on Object {
+      // 桌面接口受阻时平滑回退到移动端接口。
+    }
+    final root = await _get(
+      Api.url('https://m.weibo.cn/api/attitudes/show', {
+        'id': id,
+        'page': '$safePage',
+      }),
+      cookie(),
+      force: force,
+    );
+    return parseMobileAttitudesPage(root, page: safePage);
+  }
+
+  Future<AttitudePage> _desktopStatusAttitudes(
+    String id, {
+    required int page,
+  }) async {
+    final target = Api.url(_likeShowUrl, {
+      'id': id,
+      'attitude_type': '0',
+      'attitude_enable': '1',
+      'page': '$page',
+      'count': '20',
+    });
+    final loggedIn = hasSession();
+    var warmed = !loggedIn;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      String cookieHeader;
+      String? xsrf;
+      if (loggedIn) {
+        cookieHeader = _desktopCookie();
+        final token = _desktopXsrf();
+        xsrf = token.isEmpty ? null : token;
+      } else {
+        cookieHeader = cookie() ?? '';
+        if (cookieHeader.isEmpty) {
+          cookieHeader = await _visitorFor(null);
+        }
+      }
+      try {
+        final root = await Api.getDesktop(
+          target,
+          cookieHeader,
+          xsrfToken: xsrf,
+        );
+        if (root.intOf('ok', 0) == 1) {
+          return parseDesktopAttitudesPage(root, page: page);
+        }
+        if (loggedIn && !warmed) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        throw ApiException(
+          _firstNonEmpty([root.str('msg'), root.str('message'), '点赞列表加载失败']),
+        );
+      } on ApiHttpException catch (e) {
+        if (loggedIn && !warmed && (e.code == 400 || e.code == 403)) {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      } on ApiException catch (e) {
+        if (loggedIn && !warmed && e.message == '响应不是 JSON') {
+          warmed = true;
+          await _warmDesktopXsrf(cookieHeader);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw ApiException('点赞列表加载失败');
+  }
+
   /// 正文里的 @ 只有昵称，按可靠程度依次解析出 uid：
   /// 1. weibo.com 桌面精准昵称接口（无搜索误匹配）；
   /// 2. m.weibo.cn `/n/<昵称>` 302 跳转提取 `/u/<uid>`；

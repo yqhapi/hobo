@@ -2337,6 +2337,171 @@ class CommentPage {
   final int nextPage;
 }
 
+/// 微博详情页「转发」一页结果。
+class RepostPage {
+  const RepostPage(
+    this.items, {
+    this.nextPage = 0,
+    this.total = 0,
+    this.requiresLogin = false,
+  });
+
+  final List<Status> items;
+  final int nextPage;
+  final int total;
+  final bool requiresLogin;
+}
+
+/// 微博详情页「赞」的一条点赞记录。
+class AttitudeItem {
+  const AttitudeItem({
+    required this.id,
+    required this.user,
+    this.createdAt = '',
+    this.source = '',
+  });
+
+  final String id;
+  final User user;
+  final String createdAt;
+  final String source;
+
+  static AttitudeItem? from(Map<String, dynamic>? o) {
+    if (o == null) return null;
+    final user = User.from(o.obj('user') ?? o);
+    if (user == null) return null;
+    final id = firstNonEmpty([o.str('idstr'), o.str('id'), user.id]);
+    return AttitudeItem(
+      id: id,
+      user: user,
+      createdAt: normalizeWeiboTime(o.str('created_at')),
+      source: stripHtml(o.str('source')),
+    );
+  }
+}
+
+/// 微博详情页「赞」一页结果。
+class AttitudePage {
+  const AttitudePage(
+    this.items, {
+    this.nextPage = 0,
+    this.total = 0,
+    this.requiresLogin = false,
+  });
+
+  final List<AttitudeItem> items;
+  final int nextPage;
+  final int total;
+  final bool requiresLogin;
+}
+
+/// 解析桌面端 `weibo.com/ajax/statuses/repostTimeline` 的一页转发。
+RepostPage parseDesktopRepostsPage(
+  Map<String, dynamic>? root, {
+  required int page,
+  int pageSize = 20,
+}) {
+  if (root == null) return const RepostPage([]);
+  final items = <Status>[];
+  for (final raw in root.arr('data') ?? const []) {
+    final status = Status.from(jObj(raw));
+    if (status != null) items.add(status);
+  }
+  final emptyTip = root.str('empty_tip');
+  final requiresLogin = items.isEmpty && emptyTip.contains('登录');
+  final total = root.intOf('total_number');
+  final maxPage = root.intOf('max_page');
+  final int nextPage;
+  if (items.isEmpty) {
+    nextPage = 0;
+  } else if (maxPage > 0) {
+    nextPage = page < maxPage ? page + 1 : 0;
+  } else if (total > 0) {
+    nextPage = (page - 1) * pageSize + items.length < total ? page + 1 : 0;
+  } else {
+    nextPage = 0;
+  }
+  return RepostPage(
+    items,
+    nextPage: nextPage,
+    total: total,
+    requiresLogin: requiresLogin,
+  );
+}
+
+/// 解析移动端 `m.weibo.cn/api/statuses/repostTimeline` 的一页转发。
+RepostPage parseMobileRepostsPage(
+  Map<String, dynamic>? root, {
+  required int page,
+}) {
+  if (root == null) return const RepostPage([]);
+  if (root.intOf('ok') == -100) {
+    return const RepostPage([], requiresLogin: true);
+  }
+  final data = root.obj('data');
+  if (data == null) return const RepostPage([]);
+  final items = <Status>[];
+  for (final raw in data.arr('data') ?? const []) {
+    final status = Status.from(jObj(raw));
+    if (status != null) items.add(status);
+  }
+  final maxPage = data.intOf('max');
+  final total = data.intOf('total_number');
+  final nextPage =
+      items.isNotEmpty && maxPage > 0 && page < maxPage ? page + 1 : 0;
+  return RepostPage(items, nextPage: nextPage, total: total);
+}
+
+/// 解析桌面端 `weibo.com/ajax/statuses/likeShow` 的一页点赞人员。
+AttitudePage parseDesktopAttitudesPage(
+  Map<String, dynamic>? root, {
+  required int page,
+  int pageSize = 20,
+}) {
+  if (root == null) return const AttitudePage([]);
+  final items = <AttitudeItem>[];
+  for (final raw in root.arr('data') ?? const []) {
+    final item = AttitudeItem.from(jObj(raw));
+    if (item != null) items.add(item);
+  }
+  final total = root.intOf('total_number');
+  final maxPage = root.intOf('max_page');
+  final int nextPage;
+  if (items.isEmpty) {
+    nextPage = 0;
+  } else if (maxPage > 0) {
+    nextPage = page < maxPage ? page + 1 : 0;
+  } else if (total > 0) {
+    nextPage = (page - 1) * pageSize + items.length < total ? page + 1 : 0;
+  } else {
+    nextPage = 0;
+  }
+  return AttitudePage(items, nextPage: nextPage, total: total);
+}
+
+/// 解析移动端 `m.weibo.cn/api/attitudes/show` 的一页点赞人员。
+AttitudePage parseMobileAttitudesPage(
+  Map<String, dynamic>? root, {
+  required int page,
+}) {
+  if (root == null) return const AttitudePage([]);
+  if (root.intOf('ok') == -100) {
+    return const AttitudePage([], requiresLogin: true);
+  }
+  final data = root.obj('data');
+  if (data == null) return const AttitudePage([]);
+  final items = <AttitudeItem>[];
+  for (final raw in data.arr('data') ?? const []) {
+    final item = AttitudeItem.from(jObj(raw));
+    if (item != null) items.add(item);
+  }
+  final maxPage = data.intOf('max');
+  final total = data.intOf('total_number');
+  final nextPage =
+      items.isNotEmpty && maxPage > 0 && page < maxPage ? page + 1 : 0;
+  return AttitudePage(items, nextPage: nextPage, total: total);
+}
+
 class HotItem {
   const HotItem({
     required this.title,

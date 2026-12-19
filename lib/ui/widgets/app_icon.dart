@@ -5,7 +5,7 @@ import '../../data/settings.dart';
 
 /// 应用图标本身：同一张方图按设置的形状裁切。
 ///
-/// 关于页、设置页和桌面上的画面因此是一致的；方图在 `assets/icon/hobo_icon.png`，
+/// 设置页和桌面上的画面因此是一致的；方图在 `assets/icon/hobo_icon.png`，
 /// 由 `tool/make_icons.py` 从母版导出。
 class HoboAppIcon extends StatelessWidget {
   const HoboAppIcon({

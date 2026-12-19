@@ -33,7 +33,5 @@ dev_dependencies:
 flutter:
   uses-material-design: false
   assets:
-    # 应用图标方图：关于页与设置页按「应用图标」设置裁成圆角矩形或圆形。
+    # 应用图标方图：设置页按「应用图标」设置裁成圆角矩形或圆形。
     - assets/icon/hobo_icon.png
-    # 设置 → 关于 → 捐赠 里的赞赏码。
-    - assets/donate/donate_qr.png

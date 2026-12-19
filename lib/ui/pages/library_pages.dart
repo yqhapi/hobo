@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -12,7 +11,6 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../routes.dart';
-import '../widgets/app_icon.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/image_actions.dart';
@@ -708,111 +706,6 @@ class _AccountsPageState extends State<AccountsPage> {
                 },
               ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 关于页。
-
-class AboutPage extends StatelessWidget {
-  const AboutPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<Settings>();
-    return HoboPage(
-      title: '关于',
-      leading: const HoboBackButton(),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          pageTopInset(context),
-          16,
-          pageBottomInset(context),
-        ),
-        children: [
-          const SizedBox(height: 12),
-          Center(
-            child: Column(
-              children: [
-                HoboAppIcon(size: 76, shape: settings.iconShape),
-                const SizedBox(height: 14),
-                Text(
-                  'Hobo',
-                  style: AppTextStyle.title1.of(context).copyWith(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: context.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '版本 1.19.4（build 33）',
-                  style: AppTextStyle.footnote.of(context).copyWith(
-                    fontSize: 12,
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Text(
-                    'Hobo 是一个第三方微博客户端。界面基于 FlClash 的 prism_ui，'
-                    '底栏、卡片、弹层与转场与 prism 设计语言保持一致。',
-                    textAlign: TextAlign.center,
-                    style: AppTextStyle.footnote.of(context).copyWith(
-                      fontSize: 13,
-                      height: 1.5,
-                      color: context.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          HoboSection(
-            title: '信息',
-            children: [
-              HoboRow(
-                title: '开源组件',
-                subtitle: 'prism_ui · dio · provider · video_player',
-                leading: const GlyphIcon(HoboGlyphs.info, size: 20),
-                onPressed: () {
-                  Clipboard.setData(
-                    const ClipboardData(
-                      text: 'prism_ui, dio, provider, video_player, webview_flutter',
-                    ),
-                  );
-                  showHoboToast(context, '已复制组件列表');
-                },
-              ),
-              HoboRow(
-                title: '隐私说明',
-                subtitle: '登录 Cookie 只存放在本机应用私有目录',
-                leading: const GlyphIcon(HoboGlyphs.info, size: 20),
-                onPressed: () => showHoboAlert(
-                  context,
-                  title: '隐私说明',
-                  message:
-                      'Hobo 不收集任何账号数据。Cookie、收藏与浏览历史都保存在本机，'
-                      '卸载应用即删除。所有请求直接发往微博接口。',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Center(
-            child: Text(
-              'Made with prism_ui',
-              style: AppTextStyle.caption1.of(context).copyWith(
-                fontSize: 11,
-                color: context.colorScheme.onSurfaceVariant,
-              ),
-            ),
           ),
         ],
       ),

@@ -199,8 +199,8 @@ Future<void> openWeb(BuildContext context, String url, {String title = '网页'}
   return pushPage<void>(context, WebPage(url: url, title: title));
 }
 
-void openLogin(BuildContext context, {bool addAccount = false}) {
-  pushPage(context, LoginPage(addAccount: addAccount));
+Future<void> openLogin(BuildContext context, {bool addAccount = false}) {
+  return pushPage<void>(context, LoginPage(addAccount: addAccount));
 }
 
 void openSettings(BuildContext context) {
@@ -238,10 +238,6 @@ void openLikes(
 
 void openHistory(BuildContext context) {
   pushPage(context, HistoryPage());
-}
-
-void openAbout(BuildContext context) {
-  pushPage(context, AboutPage());
 }
 
 void openNearby(BuildContext context) {

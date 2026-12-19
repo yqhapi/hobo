@@ -19,7 +19,7 @@ import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
 
-/// 设置。分组：外观 / 浏览 / 互动 / 数据 / 账号 / 关于。
+/// 设置。分组：外观 / 浏览 / 互动 / 数据 / 账号 / 退出。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -366,29 +366,6 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-          HoboSection(
-            title: '关于',
-            children: [
-              const HoboRow(
-                title: 'Hobo',
-                subtitle: 'prism 设计语言的微博客户端',
-                showChevron: false,
-              ),
-              HoboRow(
-                title: '关于 Hobo',
-                leading: const GlyphIcon(HoboGlyphs.info, size: 20),
-                showChevron: true,
-                onPressed: () => openAbout(context),
-              ),
-              HoboRow(
-                title: '捐赠',
-                subtitle: '感谢支持，请作者喝杯水',
-                leading: const GlyphIcon(HoboGlyphs.like, size: 20),
-                showChevron: true,
-                onPressed: _showDonation,
-              ),
-            ],
-          ),
           if (session != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -636,13 +613,6 @@ class _SettingsPageState extends State<SettingsPage> {
     settings.applyTabletLayout(picked);
   }
 
-  Future<void> _showDonation() async {
-    await showFloatingDialog<void>(
-      context: context,
-      child: const _DonationDialog(),
-    );
-  }
-
   Future<void> _logout(Repo repo) async {
     final ok = await showHoboConfirm(
       context,
@@ -740,50 +710,6 @@ class _AccountCard extends StatelessWidget {
       if (account.uid == uid) return account;
     }
     return null;
-  }
-}
-
-/// 赞赏码：点「捐赠」后展示。
-class _DonationDialog extends StatelessWidget {
-  const _DonationDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: '赞赏码',
-      showRim: false,
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
-        ),
-      ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Semantics(
-            image: true,
-            label: '赞赏码',
-            child: ClipRSuperellipse(
-              borderRadius: BorderRadius.circular(20),
-              child: Image.asset(
-                'assets/donate/donate_qr.png',
-                width: 260,
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.medium,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '微信 / 支付宝扫一扫，感谢支持',
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: context.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
