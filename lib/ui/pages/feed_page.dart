@@ -62,7 +62,6 @@ class _FeedPageState extends State<FeedPage>
   int _scrollToTopEpoch = 0;
   bool _launchFollowRefreshed = false;
   String _displayedTabKey = '';
-  String? _nearbySignature;
   double _scrollAccum = 0;
 
   /// 顶栏胶囊与信息流共用的一条弹簧。
@@ -280,7 +279,6 @@ class _FeedPageState extends State<FeedPage>
       if (!guest) const FeedTabSelection(FeedTabItem.secret),
       if (!guest) const FeedTabSelection(FeedTabItem.local),
       const FeedTabSelection(FeedTabItem.favorites),
-      const FeedTabSelection(FeedTabItem.nearby),
       for (final group in _groups) FeedTabSelection(FeedTabItem.group, group),
     ];
     final visible = _settings?.visibleFeedTabs;
@@ -392,18 +390,6 @@ class _FeedPageState extends State<FeedPage>
           return FeedController(
             (cursor, {required force}) =>
                 repo.favoriteFeed(cursor: cursor, force: force),
-          );
-        case FeedTabItem.nearby:
-          return FeedController(
-            (cursor, {required force}) {
-              final s = context.read<Settings>();
-              return repo.nearby(
-                s.nearbyCustom ? '${s.nearbyPlaceLat}' : '31.2304',
-                s.nearbyCustom ? '${s.nearbyPlaceLon}' : '121.4737',
-                maxId: cursor,
-                force: force,
-              );
-            },
           );
         case FeedTabItem.group:
           final gid = selection.group?.gid ?? '';
@@ -576,40 +562,15 @@ class _FeedPageState extends State<FeedPage>
   Widget build(BuildContext context) {
     // visibleFeedTabs 每次返回新的 Set.unmodifiable 视图，转成值相等的字符串签名，
     // 避免无关设置项通知时误判变化而重建整棵信息流。
-    final (:feedTabKey, :visibleSignature, :nearbySignature, :nearbyLabel) =
-        context.select<
-          Settings,
-          ({
-            String feedTabKey,
-            String visibleSignature,
-            String nearbySignature,
-            String nearbyLabel,
-          })
-        >(
-          (s) => (
-            feedTabKey: s.feedTab.key,
-            visibleSignature: s.visibleFeedTabs?.join('\x00') ?? '*',
-            nearbySignature:
-                '${s.nearbyCustom}|${s.nearbyPlaceName}|${s.nearbyPlaceLat}|${s.nearbyPlaceLon}',
-            nearbyLabel: s.nearbyCustom && s.nearbyPlaceName.isNotEmpty
-                ? '当前城市：${s.nearbyPlaceName}'
-                : '默认位置（上海）',
-          ),
-        );
-    if (_nearbySignature != null && _nearbySignature != nearbySignature) {
-      final nearbyKey = FeedTabItem.nearby.key;
-      final existing = _controllers[nearbyKey];
-      _lastReadMarkers.remove(nearbyKey);
-      _snapshotSignatures.remove(nearbyKey);
-      _snapshotAnchors.remove(nearbyKey);
-      if (existing != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          unawaited(_refreshToLatest(nearbyKey));
-        });
-      }
-    }
-    _nearbySignature = nearbySignature;
+    final (:feedTabKey, :visibleSignature) = context.select<
+      Settings,
+      ({String feedTabKey, String visibleSignature})
+    >(
+      (s) => (
+        feedTabKey: s.feedTab.key,
+        visibleSignature: s.visibleFeedTabs?.join('\x00') ?? '*',
+      ),
+    );
     final hasSession = context.select<Repo, bool>((r) => r.hasSession());
     final tabs = _tabsFor();
     var selected = tabs.firstWhere(
@@ -712,7 +673,6 @@ class _FeedPageState extends State<FeedPage>
                           tab,
                           headerHeight: headerHeight,
                           guest: guest,
-                          nearbyLabel: nearbyLabel,
                         )
                       : const SizedBox.shrink(),
               ],
@@ -738,7 +698,6 @@ class _FeedPageState extends State<FeedPage>
     FeedTabSelection tab, {
     required double headerHeight,
     required bool guest,
-    required String nearbyLabel,
   }) {
     final needsLogin = guest && _requiresLogin(tab.item);
     if (needsLogin) {
@@ -754,55 +713,11 @@ class _FeedPageState extends State<FeedPage>
         ),
       );
     }
-    final leading = tab.item == FeedTabItem.nearby
-        ? <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: GestureDetector(
-                onTap: () => openNearbyCities(context),
-                behavior: HitTestBehavior.opaque,
-                child: HoboCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      GlyphIcon(
-                        HoboGlyphs.location,
-                        size: 16,
-                        color: context.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          nearbyLabel,
-                          style: AppTextStyle.footnote.of(context).copyWith(
-                            fontSize: 12,
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '切换城市',
-                        style: AppTextStyle.footnote.of(context).copyWith(
-                          fontSize: 12,
-                          color: context.colorScheme.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ]
-        : const <Widget>[];
     return StatusList(
       key: ValueKey('feed-${tab.key}'),
       controller: _controllerFor(tab),
       scrollController: _scrollFor(tab.key),
       onScroll: _handleScroll,
-      leading: leading,
       dockInset: true,
       padding: EdgeInsets.fromLTRB(
         16,
@@ -810,12 +725,8 @@ class _FeedPageState extends State<FeedPage>
         16,
         pageBottomInset(context),
       ),
-      emptyTitle: tab.item == FeedTabItem.nearby
-          ? '附近暂时没有内容'
-          : (guest ? '这里还没有内容' : '还没有微博'),
-      emptyMessage: tab.item == FeedTabItem.nearby
-          ? '可以切换其他城市或下拉刷新试试'
-          : (guest ? '登录后内容会更全' : '下拉刷新试试'),
+      emptyTitle: guest ? '这里还没有内容' : '还没有微博',
+      emptyMessage: guest ? '登录后内容会更全' : '下拉刷新试试',
       onRefresh: () async {
         context.read<ChromeController>().setHidden(false);
         final controller = _controllerFor(tab);

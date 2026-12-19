@@ -21,7 +21,6 @@ import 'pages/image_viewer_page.dart';
 import 'pages/library_pages.dart';
 import 'pages/likes_page.dart';
 import 'pages/login_page.dart';
-import 'pages/nearby_page.dart';
 import 'pages/profile_page.dart';
 import 'pages/relations_page.dart';
 import 'pages/replies_page.dart';
@@ -238,14 +237,6 @@ void openLikes(
 
 void openHistory(BuildContext context) {
   pushPage(context, HistoryPage());
-}
-
-void openNearby(BuildContext context) {
-  pushPage(context, NearbyPage());
-}
-
-void openNearbyCities(BuildContext context) {
-  pushPage(context, NearbyCitiesPage());
 }
 
 void openRelations(

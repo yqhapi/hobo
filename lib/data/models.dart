@@ -2944,68 +2944,6 @@ List<FollowGroup> parseFollowGroups(Map<String, dynamic>? root) {
   return groups.values.toList();
 }
 
-class NearbyPlace {
-  const NearbyPlace(this.name, this.lat, this.lon);
-
-  final String name;
-  final double lat;
-  final double lon;
-}
-
-final _nearbyScheme = RegExp(r'qiehuan_\d+_([\d.]+)_([\d.]+)');
-
-/// 城市链接里的坐标：`qiehuan_<id>_<经度>_<纬度>`。
-List<NearbyPlace> parseNearbyPlaces(Map<String, dynamic>? root) {
-  final cards = root?.obj('data')?.arr('cards');
-  if (cards == null) return const [];
-  final places = <String, NearbyPlace>{};
-
-  void add(String? name, String? scheme) {
-    if (name == null || scheme == null || name.isEmpty || scheme.isEmpty) {
-      return;
-    }
-    String decoded;
-    try {
-      decoded = Uri.decodeComponent(scheme);
-    } on Object {
-      decoded = scheme;
-    }
-    final match = _nearbyScheme.firstMatch(decoded);
-    if (match == null) return;
-    final lon = double.tryParse(match[1]!);
-    final lat = double.tryParse(match[2]!);
-    if (lon == null || lat == null) return;
-    if (lon == 0 && lat == 0) return;
-    final label = name.trim();
-    places.putIfAbsent(label, () => NearbyPlace(label, lat, lon));
-  }
-
-  for (final card in cards) {
-    final groups = jObj(card)?.arr('card_group');
-    if (groups == null) continue;
-    for (final group in groups) {
-      final o = jObj(group);
-      if (o == null) continue;
-      final tags = o.obj('profile_tag')?.arr('tags');
-      if (tags != null) {
-        for (final tag in tags) {
-          final t = jObj(tag);
-          if (t == null) continue;
-          add(t.str('display_name'), t.str('tag_scheme'));
-        }
-      }
-      final items = o.arr('group');
-      if (items == null) continue;
-      for (final item in items) {
-        final i = jObj(item);
-        if (i == null) continue;
-        add(i.str('title_sub'), i.str('scheme'));
-      }
-    }
-  }
-  return places.values.toList();
-}
-
 /// 微博时间 → 毫秒时间戳。
 ///
 /// 认毫秒数、`EEE MMM dd HH:mm:ss Z yyyy`，以及 m.weibo.cn 那几种人读格式：

@@ -4344,59 +4344,6 @@ class Repo extends ChangeNotifier {
   Future<FeedPage> favorites({String? cursor, bool force = false}) async =>
       FeedPage(store.favorites(), null);
 
-  /// 解析同城分页游标：格式 `p=<页码>|<原max_id>`（兼容旧版裸 `max_id`）。
-  /// `m.weibo.cn/api/feed/trendtop` 翻页时会返回相同 `max_id`，靠递增 `page` 并跳过缓存
-  /// 持续拉取新内容，避免第 3 页命中第 2 页磁盘缓存导致提前到底。
-  static ({int page, String? rawMaxId}) parseNearbyCursor(String? cursor) {
-    if (cursor == null || cursor.isEmpty) {
-      return (page: 1, rawMaxId: null);
-    }
-    if (cursor.startsWith('p=')) {
-      final sep = cursor.indexOf('|');
-      final pageStr = sep < 0 ? cursor.substring(2) : cursor.substring(2, sep);
-      final raw = sep < 0 ? '' : cursor.substring(sep + 1);
-      final page = math.max(1, int.tryParse(pageStr) ?? 1);
-      return (page: page, rawMaxId: raw.isEmpty ? null : raw);
-    }
-    return (page: 2, rawMaxId: cursor);
-  }
-
-  Future<FeedPage> nearby(
-    String lat,
-    String lon, {
-    String? maxId,
-    bool force = false,
-  }) async {
-    final parsed = parseNearbyCursor(maxId);
-    final page = await _statusFeed(
-      'https://m.weibo.cn/api/feed/trendtop',
-      parsed.rawMaxId,
-      force || parsed.page > 1,
-      extra: {
-        'containerid': '102803_2222',
-        'lat': lat,
-        'lon': lon,
-        if (parsed.page > 1) 'page': '${parsed.page}',
-      },
-    );
-    if (page.items.isEmpty) return const FeedPage([], null);
-    final nextRaw = page.sinceId ?? parsed.rawMaxId ?? '';
-    return FeedPage(page.items, 'p=${parsed.page + 1}|$nextRaw');
-  }
-
-  Future<List<NearbyPlace>> nearbyCities({bool force = false}) async {
-    final root = await _get(
-      Api.url('https://m.weibo.cn/api/container/getIndex', {
-        'containerid': '2306860024_____8008631000000000000',
-        'needlocation': '1',
-        'extparam': 'city',
-      }),
-      cookie(),
-      force: force,
-    );
-    return parseNearbyPlaces(root);
-  }
-
   void clearLocalHistory() => store.clearHistory();
 }
 

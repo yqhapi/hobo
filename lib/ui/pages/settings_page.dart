@@ -169,15 +169,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 onPressed: () => _pickLocalFollowAccount(repo, settings),
               ),
               HoboRow(
-                title: '附近城市',
-                subtitle: settings.nearbyCustom
-                    ? settings.nearbyPlaceName
-                    : '跟随设备定位',
-                leading: const GlyphIcon(HoboGlyphs.location, size: 20),
-                showChevron: true,
-                onPressed: () => openNearby(context),
-              ),
-              HoboRow(
                 title: '热搜榜',
                 subtitle: settings.hotBoards.isEmpty
                     ? '已隐藏'
@@ -483,7 +474,6 @@ class _SettingsPageState extends State<SettingsPage> {
       FeedTabItem.secret,
       FeedTabItem.local,
       FeedTabItem.favorites,
-      FeedTabItem.nearby,
     ];
     final options = <FeedTabSelection>[
       for (final item in order) FeedTabSelection(item),

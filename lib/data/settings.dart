@@ -1,4 +1,4 @@
-/// 用户设置：主题、字号、强调色、信息流栏目、附近城市、更新策略、搜索历史、续看位置。
+/// 用户设置：主题、字号、强调色、信息流栏目、搜索历史、续看位置。
 ///
 /// 对应 Kotlin 版 `data/Settings.kt`（SharedPreferences），用 [ChangeNotifier] 让界面跟着变。
 library;
@@ -24,7 +24,6 @@ enum FeedTabItem {
   special('special', '特别关注'),
   secret('secret', '悄悄关注'),
   favorites('favorites', '收藏'),
-  nearby('nearby', '附近'),
   group('group', '关注分组');
 
   const FeedTabItem(this.key, this.label);
@@ -293,10 +292,6 @@ class Settings extends ChangeNotifier {
   Set<String>? _visibleFeedTabs;
   String _localFollowUid = '';
   bool _localMode = false;
-  bool _nearbyCustom = false;
-  String _nearbyPlaceName = '';
-  double _nearbyPlaceLat = 0;
-  double _nearbyPlaceLon = 0;
   bool _blurEffects = true;
   DockGlassPreset _dockGlassStyle = DockGlassPreset.prism;
   double _dockFrostAmount = defaultDockFrostAmount;
@@ -355,15 +350,15 @@ class Settings extends ChangeNotifier {
     } else {
       _feedTab = FeedTabSelection(item);
     }
-    _feedTabKey = _prefs.getString('feed_tab_key') ?? 'follow';
+    final storedTabKey = _prefs.getString('feed_tab_key') ?? 'follow';
+    _feedTabKey = storedTabKey == 'nearby' ? 'follow' : storedTabKey;
     final storedTabs = _prefs.getStringList('feed_tabs_visible');
-    if (storedTabs != null) _visibleFeedTabs = storedTabs.toSet();
+    if (storedTabs != null) {
+      final filtered = storedTabs.where((key) => key != 'nearby').toSet();
+      _visibleFeedTabs = filtered.isEmpty ? null : filtered;
+    }
     _localFollowUid = _prefs.getString('local_follow_uid') ?? '';
     _localMode = _prefs.getBool('local_mode') ?? false;
-    _nearbyCustom = _prefs.getBool('nearby_custom') ?? false;
-    _nearbyPlaceName = _prefs.getString('nearby_place_name') ?? '';
-    _nearbyPlaceLat = _prefs.getDouble('nearby_place_lat') ?? 0;
-    _nearbyPlaceLon = _prefs.getDouble('nearby_place_lon') ?? 0;
     _blurEffects = _prefs.getBool('blur_effects') ?? true;
     final dockIdx =
         _prefs.getInt('dock_glass_style') ?? DockGlassPreset.prism.index;
@@ -410,10 +405,6 @@ class Settings extends ChangeNotifier {
       _visibleFeedTabs == null ? null : Set.unmodifiable(_visibleFeedTabs!);
   String get localFollowUid => _localFollowUid;
   bool get localMode => _localMode;
-  bool get nearbyCustom => _nearbyCustom;
-  String get nearbyPlaceName => _nearbyPlaceName;
-  double get nearbyPlaceLat => _nearbyPlaceLat;
-  double get nearbyPlaceLon => _nearbyPlaceLon;
   bool get blurEffects => _blurEffects;
   DockGlassPreset get dockGlassStyle => _dockGlassStyle;
   double get dockFrostAmount => _dockFrostAmount;
@@ -540,25 +531,6 @@ class Settings extends ChangeNotifier {
     for (final key in _prefs.getKeys().toList()) {
       if (key.startsWith('scroll_')) _prefs.remove(key);
     }
-  }
-
-  void applyNearbyDevice() {
-    _nearbyCustom = false;
-    _prefs.setBool('nearby_custom', false);
-    notifyListeners();
-  }
-
-  void applyNearbyPlace(String name, double lat, double lon) {
-    _nearbyCustom = true;
-    _nearbyPlaceName = name;
-    _nearbyPlaceLat = lat;
-    _nearbyPlaceLon = lon;
-    _prefs
-      ..setBool('nearby_custom', true)
-      ..setString('nearby_place_name', name)
-      ..setDouble('nearby_place_lat', lat)
-      ..setDouble('nearby_place_lon', lon);
-    notifyListeners();
   }
 
   void applyMonetCards(bool value) {

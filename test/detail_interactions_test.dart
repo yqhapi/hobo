@@ -377,12 +377,14 @@ void main() {
       expect(find.text('喜欢看风景'), findsOneWidget);
     });
 
-    testWidgets('设置页已移除关于与捐赠模块', (tester) async {
+    testWidgets('设置页已移除关于、捐赠与附近城市模块', (tester) async {
       await tester.pumpWidget(wrap(const SettingsPage()));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // 滚到底部确认不存在「关于 Hobo」和「捐赠」。
+      expect(find.text('附近城市'), findsNothing);
+
+      // 滚到底部确认不存在「关于 Hobo」「捐赠」「附近城市」。
       await tester.drag(find.byType(ListView).first, const Offset(0, -2000));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -390,6 +392,20 @@ void main() {
       expect(find.text('关于 Hobo'), findsNothing);
       expect(find.text('捐赠'), findsNothing);
       expect(find.text('赞赏码'), findsNothing);
+      expect(find.text('附近城市'), findsNothing);
+    });
+
+    test('旧缓存里的 nearby 栏目配置在冷启动时会被安全过滤', () async {
+      SharedPreferences.setMockInitialValues({
+        'feed_tab': 'nearby',
+        'feed_tab_key': 'nearby',
+        'feed_tabs_visible': ['follow', 'nearby', 'recommend'],
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final loaded = Settings(prefs);
+      expect(loaded.feedTab.item, FeedTabItem.follow);
+      expect(loaded.feedTabKey, 'follow');
+      expect(loaded.visibleFeedTabs, {'follow', 'recommend'});
     });
   });
 }
