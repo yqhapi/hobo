@@ -242,7 +242,7 @@ void main() {
       );
       expect(mobile.items, hasLength(1));
       expect(mobile.items.first.user.name, '咕噜糖糖咕噜');
-      expect(mobile.items.first.createdAt, '1分钟前');
+      expect(formatWeiboTime(mobile.items.first.createdAt), '1分钟前');
       expect(mobile.items.first.source, 'vivo X300 Pro');
       expect(mobile.nextPage, 2);
     });
@@ -343,11 +343,10 @@ void main() {
       expect(repo.attitudeCalls, 0);
       expect(find.text('评论用户甲'), findsOneWidget);
 
-      // 从评论向右滑 -> 切到「转发」并懒加载转发列表。
-      await tester.fling(
-        find.text('评论用户甲'),
-        const Offset(260, 0),
-        1200,
+      // 从评论向右滑过半屏 -> 切到「转发」并懒加载转发列表。
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(500, 0),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -359,19 +358,17 @@ void main() {
       );
 
       // 向左滑回「评论」，再向左滑到「赞」并懒加载点赞人员。
-      await tester.fling(
-        find.text('转发用户乙'),
-        const Offset(-260, 0),
-        1200,
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(-500, 0),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('评论用户甲'), findsOneWidget);
 
-      await tester.fling(
-        find.text('评论用户甲'),
-        const Offset(-260, 0),
-        1200,
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(-500, 0),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));

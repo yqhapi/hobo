@@ -1269,8 +1269,9 @@ class _RepostTile extends StatelessWidget {
   final VoidCallback onLongPress;
 
   String _metaLine() {
+    final time = formatWeiboTime(repost.createdAt);
     final parts = <String>[
-      if (repost.createdAt.isNotEmpty) repost.createdAt,
+      if (time.isNotEmpty) time,
       if (repost.source.isNotEmpty) repost.source,
       if (repost.region.isNotEmpty) repost.region,
     ];
@@ -1431,8 +1432,9 @@ class _AttitudeTile extends StatelessWidget {
 
   String _subtitle() {
     if (item.user.description.isNotEmpty) return item.user.description;
+    final time = formatWeiboTime(item.createdAt);
     return [
-      if (item.createdAt.isNotEmpty) item.createdAt,
+      if (time.isNotEmpty) time,
       if (item.source.isNotEmpty) item.source,
     ].join(' · ');
   }
